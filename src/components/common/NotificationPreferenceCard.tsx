@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell } from 'lucide-react';
+import { Bell, CheckCircle2 } from 'lucide-react';
 import { api, getApiErrorMessage, type UserRole } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { ErrorBanner } from './CommonUI';
@@ -42,20 +42,26 @@ export function NotificationPreferenceCard({ role }: { role: UserRole }) {
   };
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+    <section className="surface-card rounded-2xl p-6 space-y-3.5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-slate-700" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-slate-900">Email Notifications</h2>
+        <div className="flex items-start gap-3.5">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+              enabled ? 'bg-[#EBF2ED] text-[#1B4332]' : 'bg-[#F4F3EE] text-slate-500'
+            }`}
+          >
+            <Bell className="w-4 h-4" aria-hidden="true" />
           </div>
-          <p className="text-xs text-slate-500 max-w-xl">{ROLE_DESCRIPTIONS[role]}</p>
+          <div className="space-y-0.5">
+            <h2 className="text-base font-bold text-[#0F1E36]">Email Notifications</h2>
+            <p className="text-xs text-slate-500 max-w-xl leading-relaxed">{ROLE_DESCRIPTIONS[role]}</p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
           <span
-            className={`text-xs font-semibold ${
-              enabled ? 'text-emerald-700' : 'text-slate-500'
+            className={`text-xs font-bold tracking-wide ${
+              enabled ? 'text-[#1B4332]' : 'text-slate-500'
             }`}
           >
             {enabled ? 'ON' : 'OFF'}
@@ -67,12 +73,12 @@ export function NotificationPreferenceCard({ role }: { role: UserRole }) {
             aria-label="Toggle personal email notifications"
             disabled={saving}
             onClick={handleToggle}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2 disabled:opacity-60 ${
-              enabled ? 'bg-emerald-600' : 'bg-slate-300'
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-[#1B4332] focus:ring-offset-2 disabled:opacity-60 ${
+              enabled ? 'bg-[#1B4332]' : 'bg-slate-300'
             }`}
           >
             <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
                 enabled ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
@@ -82,8 +88,9 @@ export function NotificationPreferenceCard({ role }: { role: UserRole }) {
 
       {error && <ErrorBanner message={error} />}
       {feedback && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-800">
-          {feedback}
+        <div className="flex items-center gap-2 rounded-xl border border-[#B9D3C2] bg-[#EBF2ED] px-4 py-2 text-xs font-medium text-[#1B4332]">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#1B4332]" aria-hidden="true" />
+          <span>{feedback}</span>
         </div>
       )}
     </section>

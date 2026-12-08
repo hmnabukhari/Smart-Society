@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Dumbbell, GraduationCap, Plus, Stethoscope, Trash2 } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api';
 import { ErrorBanner, LoadingState, Modal } from '../../components/common/CommonUI';
 
@@ -109,7 +109,7 @@ export function ManageDirectoryPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Community Directory</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">Community Directory</h1>
           <p className="mt-1 text-sm text-slate-600">
             Manage Medical Doctors, Educational Tutors, and Gym & Fitness listings.
           </p>
@@ -117,7 +117,7 @@ export function ManageDirectoryPage() {
         <button
           type="button"
           onClick={openModal}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap self-start sm:self-auto"
+          className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>
@@ -126,7 +126,7 @@ export function ManageDirectoryPage() {
         </button>
       </div>
 
-      <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+      <div className="flex items-center gap-1 p-1.5 bg-[#EAE7DF] rounded-xl w-fit">
         {(
           [
             ['doctors', `Doctors (${doctors.length})`],
@@ -138,8 +138,8 @@ export function ManageDirectoryPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              tab === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
+              tab === key ? 'bg-white text-[#0F1E36] shadow-sm' : 'text-slate-600 hover:text-[#0F1E36]'
             }`}
           >
             {label}
@@ -153,18 +153,23 @@ export function ManageDirectoryPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {tab === 'doctors' &&
             doctors.map((d) => (
-              <div key={String(d._id)} className="rounded-xl border border-slate-200 bg-white p-5 flex justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-sky-700">{String(d.specialization)}</p>
-                  <h2 className="text-base font-bold text-slate-900">{String(d.name)}</h2>
-                  <p className="text-xs text-slate-600 mt-1">{String(d.availableTimings)}</p>
-                  <p className="text-xs text-slate-500">{String(d.clinicLocation)} · {String(d.phone)}</p>
+              <div key={String(d._id)} className="surface-card surface-card-hover rounded-2xl p-5 flex justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332]">
+                    <Stethoscope className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-[#1B4332]">{String(d.specialization)}</p>
+                    <h2 className="text-base font-bold text-[#0F1E36]">{String(d.name)}</h2>
+                    <p className="text-xs text-slate-600 mt-1">{String(d.availableTimings)}</p>
+                    <p className="text-xs text-slate-500">{String(d.clinicLocation)} · {String(d.phone)}</p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => deleteMutation.mutate({ kind: 'doctors', id: String(d._id) })}
                   aria-label={`Delete ${String(d.name)}`}
-                  className="self-start rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                  className="self-start rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -173,22 +178,27 @@ export function ManageDirectoryPage() {
 
           {tab === 'tutors' &&
             tutors.map((t) => (
-              <div key={String(t._id)} className="rounded-xl border border-slate-200 bg-white p-5 flex justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-sky-700">
-                    {Array.isArray(t.subjects) ? t.subjects.join(' · ') : ''}
-                  </p>
-                  <h2 className="text-base font-bold text-slate-900">{String(t.name)}</h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    {String(t.qualification)} · {String(t.experienceYears)} yrs · PKR {String(t.feePerMonth)}/mo
-                  </p>
-                  <p className="text-xs text-slate-500">{String(t.phone)}</p>
+              <div key={String(t._id)} className="surface-card surface-card-hover rounded-2xl p-5 flex justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F1E36]/8 text-[#0F1E36]">
+                    <GraduationCap className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-[#1B4332]">
+                      {Array.isArray(t.subjects) ? t.subjects.join(' · ') : ''}
+                    </p>
+                    <h2 className="text-base font-bold text-[#0F1E36]">{String(t.name)}</h2>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {String(t.qualification)} · {String(t.experienceYears)} yrs · PKR {String(t.feePerMonth)}/mo
+                    </p>
+                    <p className="text-xs text-slate-500">{String(t.phone)}</p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => deleteMutation.mutate({ kind: 'tutors', id: String(t._id) })}
                   aria-label={`Delete ${String(t.name)}`}
-                  className="self-start rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                  className="self-start rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -197,20 +207,25 @@ export function ManageDirectoryPage() {
 
           {tab === 'gyms' &&
             gyms.map((g) => (
-              <div key={String(g._id)} className="rounded-xl border border-slate-200 bg-white p-5 flex justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-sky-700">{String(g.gymName)}</p>
-                  <h2 className="text-base font-bold text-slate-900">{String(g.className)}</h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Trainer: {String(g.trainerName)} · {String(g.timings)}
-                  </p>
-                  <p className="text-xs text-slate-500">{String(g.membershipDetails)}</p>
+              <div key={String(g._id)} className="surface-card surface-card-hover rounded-2xl p-5 flex justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332]">
+                    <Dumbbell className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-[#1B4332]">{String(g.gymName)}</p>
+                    <h2 className="text-base font-bold text-[#0F1E36]">{String(g.className)}</h2>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Trainer: {String(g.trainerName)} · {String(g.timings)}
+                    </p>
+                    <p className="text-xs text-slate-500">{String(g.membershipDetails)}</p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => deleteMutation.mutate({ kind: 'gyms', id: String(g._id) })}
                   aria-label={`Delete ${String(g.className)}`}
-                  className="self-start rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                  className="self-start rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -238,7 +253,7 @@ export function ManageDirectoryPage() {
             value={fieldA}
             onChange={(e) => setFieldA(e.target.value)}
             placeholder={tab === 'gyms' ? 'Gym Name' : 'Full Name'}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
           <input
             type="text"
@@ -252,7 +267,7 @@ export function ManageDirectoryPage() {
                 ? 'Subjects (comma-separated)'
                 : 'Class Name'
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
           <input
             type="text"
@@ -266,7 +281,7 @@ export function ManageDirectoryPage() {
                 ? 'Qualification'
                 : 'Facilities (comma-separated)'
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
           <input
             type="text"
@@ -280,7 +295,7 @@ export function ManageDirectoryPage() {
                 ? 'Years of Experience (number)'
                 : 'Trainer Name'
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
           <input
             type="text"
@@ -294,7 +309,7 @@ export function ManageDirectoryPage() {
                 ? 'Phone Number'
                 : 'Trainer Contact'
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
           <input
             type="text"
@@ -308,20 +323,20 @@ export function ManageDirectoryPage() {
                 ? 'Monthly Fee (PKR)'
                 : 'Membership Details'
             }
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="rounded-xl border border-[#D5D1C7] px-4 py-2 text-sm font-medium text-[#0F1E36] hover:bg-[#F7F6F2]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+              className="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#143326]"
             >
               {createMutation.isPending ? 'Saving...' : 'Save Listing'}
             </button>

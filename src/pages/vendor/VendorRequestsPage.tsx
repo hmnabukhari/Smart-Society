@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Briefcase } from 'lucide-react';
 import { api, getApiErrorMessage, type BookingItem } from '../../services/api';
 import {
   EmptyState,
@@ -51,20 +52,22 @@ export function VendorRequestsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Service Requests & Jobs</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">
+          Service Requests & Jobs
+        </h1>
         <p className="mt-1 text-sm text-slate-600">
           Accept incoming resident bookings, update job progress, and mark work completed.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1.5 bg-[#EAE7DF] rounded-xl w-fit">
         {TABS.map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              tab === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
+              tab === t ? 'bg-white text-[#0F1E36] shadow-sm' : 'text-slate-600 hover:text-[#0F1E36]'
             }`}
           >
             {t}
@@ -83,25 +86,30 @@ export function VendorRequestsPage() {
       ) : (
         <div className="space-y-4">
           {filtered.map((b) => (
-            <article key={b._id} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <article key={b._id} className="surface-card rounded-2xl p-5 space-y-4">
               <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h2 className="text-base font-semibold text-slate-900">
-                      {b.residentId?.fullName} · {b.residentId?.block}, Unit {b.residentId?.unitNumber}
-                    </h2>
-                    <StatusBadge status={b.status} />
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332] mt-0.5">
+                    <Briefcase className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <p className="text-sm text-slate-700">{b.problemDescription}</p>
-                  <p className="text-xs text-slate-500">
-                    {b.scheduledDate} · {b.timeSlot} · Phone: {b.residentId?.phone} ·{' '}
-                    <span className="font-mono font-medium text-slate-800">
-                      {formatCurrencyPKR(b.estimatedPrice)}
-                    </span>
-                  </p>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-base font-bold text-[#0F1E36]">
+                        {b.residentId?.fullName} · {b.residentId?.block}, Unit {b.residentId?.unitNumber}
+                      </h2>
+                      <StatusBadge status={b.status} />
+                    </div>
+                    <p className="text-sm text-slate-700">{b.problemDescription}</p>
+                    <p className="text-xs text-slate-500">
+                      {b.scheduledDate} · {b.timeSlot} · Phone: {b.residentId?.phone} ·{' '}
+                      <span className="font-mono font-semibold text-[#0F1E36]">
+                        {formatCurrencyPKR(b.estimatedPrice)}
+                      </span>
+                    </p>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0 pl-13 md:pl-0">
                   {b.status === 'Pending' && (
                     <>
                       <button
@@ -114,7 +122,7 @@ export function VendorRequestsPage() {
                             vendorNotes: notesById[b._id],
                           })
                         }
-                        className="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                        className="rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143326] whitespace-nowrap transition-colors"
                       >
                         Accept Job
                       </button>
@@ -128,7 +136,7 @@ export function VendorRequestsPage() {
                             vendorNotes: notesById[b._id],
                           })
                         }
-                        className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
+                        className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap transition-colors"
                       >
                         Reject
                       </button>
@@ -145,7 +153,7 @@ export function VendorRequestsPage() {
                           vendorNotes: notesById[b._id],
                         })
                       }
-                      className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                      className="rounded-xl bg-[#0F1E36] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#162947] whitespace-nowrap transition-colors"
                     >
                       Start Job
                     </button>
@@ -161,7 +169,7 @@ export function VendorRequestsPage() {
                           vendorNotes: notesById[b._id],
                         })
                       }
-                      className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+                      className="rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143326] whitespace-nowrap transition-colors"
                     >
                       Mark Completed
                     </button>
@@ -170,14 +178,14 @@ export function VendorRequestsPage() {
               </div>
 
               {['Pending', 'Accepted', 'In Progress'].includes(b.status) && (
-                <div className="pt-2 border-t border-slate-100">
+                <div className="pt-3 border-t border-[#EFECE4]">
                   <input
                     type="text"
                     value={notesById[b._id] ?? b.vendorNotes ?? ''}
                     onChange={(e) => setNotesById((prev) => ({ ...prev, [b._id]: e.target.value }))}
                     placeholder="Optional technician note for resident (e.g. bringing spare gasket)..."
                     aria-label="Technician note"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-800"
+                    className="w-full rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3.5 py-2 text-xs text-[#0F1E36] focus:bg-white"
                   />
                 </div>
               )}

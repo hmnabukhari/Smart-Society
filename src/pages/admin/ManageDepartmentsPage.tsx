@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { FolderKanban, Plus, Trash2 } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api';
 import { ErrorBanner, LoadingState, Modal } from '../../components/common/CommonUI';
 
@@ -69,7 +69,7 @@ export function ManageDepartmentsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Society Departments</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">Society Departments</h1>
           <p className="mt-1 text-sm text-slate-600">
             Create and manage maintenance departments that handle resident complaints.
           </p>
@@ -77,7 +77,7 @@ export function ManageDepartmentsPage() {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap self-start sm:self-auto"
+          className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>Add Department</span>
@@ -91,25 +91,34 @@ export function ManageDepartmentsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {departments.map((d) => (
-            <article key={d._id} className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-xs font-mono font-semibold text-sky-700">{d.code}</p>
-                  <h2 className="text-base font-bold text-slate-900">{d.name}</h2>
+            <article key={d._id} className="surface-card surface-card-hover rounded-2xl p-5 flex flex-col justify-between space-y-3">
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0F1E36]/8 text-[#0F1E36]">
+                      <FolderKanban className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-mono font-bold text-[#1B4332]">{d.code}</p>
+                      <h2 className="text-base font-bold text-[#0F1E36]">{d.name}</h2>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deleteMutation.mutate(d._id)}
+                    aria-label={`Delete department ${d.name}`}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => deleteMutation.mutate(d._id)}
-                  aria-label={`Delete department ${d.name}`}
-                  className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
+                  {d.description || 'Society operations unit.'}
+                </p>
               </div>
-              <p className="text-sm text-slate-600">{d.description || 'Society operations unit.'}</p>
-              <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
+              <div className="pt-3 border-t border-[#EFECE4] text-xs text-slate-500 flex items-center justify-between">
                 <span>Head: {d.headName}</span>
-                <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                <span className="font-mono font-bold text-[#0F1E36] tabular-nums">
                   {d.assignedComplaints} assigned
                 </span>
               </div>
@@ -129,7 +138,7 @@ export function ManageDepartmentsPage() {
           {error && <ErrorBanner message={error} />}
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
-              <label htmlFor="dep-name" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="dep-name" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
                 Department Name
               </label>
               <input
@@ -138,11 +147,11 @@ export function ManageDepartmentsPage() {
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
               />
             </div>
             <div>
-              <label htmlFor="dep-code" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="dep-code" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
                 Code
               </label>
               <input
@@ -152,14 +161,14 @@ export function ManageDepartmentsPage() {
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 placeholder="e.g. HVAC"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase"
+                className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm uppercase text-[#0F1E36]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="dep-head" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="dep-head" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
                 Department Head
               </label>
               <input
@@ -168,11 +177,11 @@ export function ManageDepartmentsPage() {
                 required
                 value={headName}
                 onChange={(e) => setHeadName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
               />
             </div>
             <div>
-              <label htmlFor="dep-email" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="dep-email" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
                 Contact Email
               </label>
               <input
@@ -181,13 +190,13 @@ export function ManageDepartmentsPage() {
                 required
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="dep-desc" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="dep-desc" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
               Description
             </label>
             <textarea
@@ -195,7 +204,7 @@ export function ManageDepartmentsPage() {
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
 
@@ -203,14 +212,14 @@ export function ManageDepartmentsPage() {
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="rounded-xl border border-[#D5D1C7] px-4 py-2 text-sm font-medium text-[#0F1E36] hover:bg-[#F7F6F2]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#143326]"
             >
               {createMutation.isPending ? 'Creating...' : 'Create Department'}
             </button>

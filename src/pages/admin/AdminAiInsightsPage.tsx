@@ -71,55 +71,69 @@ export function AdminAiInsightsPage() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          AI Management Insights & Analyst
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Generate complaint pattern summaries and ask natural-language questions grounded in verified MongoDB data.
-        </p>
-      </div>
-
-      {/* AI Feature 4: Complaint Pattern Summary */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-sky-700" aria-hidden="true" />
-              <span>AI Complaint Pattern Summary</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Aggregates complaints by block, category, and severity to highlight recurring operational hotspots.
+      {/* Executive AI Studio Header */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#091426] via-[#0F1E36] to-[#1B4332] p-6 sm:p-7 text-white shadow-md border border-[#1E3554]">
+        <div className="absolute inset-0 hero-grid-pattern opacity-30" aria-hidden="true" />
+        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#95B89E]">
+              <BrainCircuit className="w-4 h-4" aria-hidden="true" />
+              <span>AI Operations Intelligence</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              AI Management Insights & Analyst
+            </h1>
+            <p className="text-sm text-slate-200/90 max-w-2xl">
+              Generate complaint pattern summaries and ask natural-language questions grounded in verified MongoDB data.
             </p>
           </div>
           <button
             type="button"
             disabled={summaryMutation.isPending}
             onClick={() => summaryMutation.mutate()}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#EBF2ED] px-5 py-2.5 text-sm font-bold text-[#0F1E36] shadow-sm hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors"
           >
-            <Sparkles className="w-4 h-4" aria-hidden="true" />
+            <Sparkles className="w-4 h-4 text-[#1B4332]" aria-hidden="true" />
             <span>{summaryMutation.isPending ? 'Generating...' : 'Generate Pattern Summary'}</span>
           </button>
+        </div>
+      </section>
+
+      {/* AI Feature 4: Complaint Pattern Summary */}
+      <section className="surface-card rounded-2xl p-6 space-y-4">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F1E36]/8 text-[#0F1E36]">
+            <FileText className="w-4 h-4" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[#0F1E36]">AI Complaint Pattern Summary</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Aggregates complaints by block, category, and severity to highlight recurring operational hotspots.
+            </p>
+          </div>
         </div>
 
         {summaryError && <ErrorBanner message={summaryError} />}
 
-        {summaryData && (
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-5 space-y-4">
-            <p className="text-sm text-slate-800 leading-relaxed font-medium">{summaryData.summary}</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
+        {summaryData ? (
+          <div className="pt-4 border-t border-[#EFECE4] space-y-5">
+            <p className="text-sm text-[#0F1E36] leading-relaxed font-medium">{summaryData.summary}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-[#EFECE4]">
               <div>
-                <h3 className="text-xs font-semibold text-slate-600 mb-2">Identified Hotspots</h3>
-                <ul className="space-y-1 text-xs text-slate-700 list-disc pl-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+                  Identified Hotspots
+                </h3>
+                <ul className="space-y-2 text-sm text-slate-700 list-disc pl-4">
                   {summaryData.hotspots.map((h, i) => (
                     <li key={i}>{h}</li>
                   ))}
                 </ul>
               </div>
-              <div>
-                <h3 className="text-xs font-semibold text-slate-600 mb-2">Recommended Actions</h3>
-                <ul className="space-y-1 text-xs text-slate-700 list-disc pl-4">
+              <div className="md:border-l md:border-[#EFECE4] md:pl-6">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+                  Recommended Actions
+                </h3>
+                <ul className="space-y-2 text-sm text-slate-700 list-disc pl-4">
                   {summaryData.recommendations.map((r, i) => (
                     <li key={i}>{r}</li>
                   ))}
@@ -127,19 +141,25 @@ export function AdminAiInsightsPage() {
               </div>
             </div>
           </div>
+        ) : (
+          <p className="text-sm text-slate-500 pt-2 border-t border-[#EFECE4]">
+            Click &ldquo;Generate Pattern Summary&rdquo; above to produce an AI briefing on recurring maintenance trends.
+          </p>
         )}
       </section>
 
       {/* AI Feature 5: Natural-Language Management Query */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <BrainCircuit className="w-4 h-4 text-sky-700" aria-hidden="true" />
-            <span>Natural-Language Management Query</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Ask operational questions in plain English. Questions map to verified, safe database aggregations.
-          </p>
+      <section className="surface-card rounded-2xl p-6 space-y-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332]">
+            <BrainCircuit className="w-4 h-4" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[#0F1E36]">Natural-Language Management Query</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Ask operational questions in plain English. Questions map to verified, safe database aggregations.
+            </p>
+          </div>
         </div>
 
         <form onSubmit={handleAsk} className="flex flex-col sm:flex-row gap-3">
@@ -149,12 +169,12 @@ export function AdminAiInsightsPage() {
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="e.g. How many complaints are still pending?"
             aria-label="Ask a management question"
-            className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900"
+            className="flex-1 rounded-xl border border-[#D5D1C7] bg-[#F7F6F2] px-4 py-2.5 text-sm text-[#0F1E36] focus:bg-white"
           />
           <button
             type="submit"
             disabled={queryMutation.isPending}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143326] whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors"
           >
             <Send className="w-4 h-4" aria-hidden="true" />
             <span>{queryMutation.isPending ? 'Querying...' : 'Ask Question'}</span>
@@ -167,7 +187,7 @@ export function AdminAiInsightsPage() {
               key={sq}
               type="button"
               onClick={() => queryMutation.mutate(sq)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 text-left"
+              className="rounded-xl border border-[#E6E4DD] bg-[#F7F6F2] px-3 py-1.5 text-xs font-medium text-[#0F1E36] hover:border-[#8FB89D] hover:bg-[#EBF2ED] text-left transition-colors"
             >
               {sq}
             </button>
@@ -177,11 +197,11 @@ export function AdminAiInsightsPage() {
         {queryError && <ErrorBanner message={queryError} />}
 
         {queryHistory.length > 0 && (
-          <div className="space-y-3 pt-2">
+          <div className="divide-y divide-[#EFECE4] pt-2 border-t border-[#EFECE4]">
             {queryHistory.map((item, idx) => (
-              <div key={idx} className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2">
-                <p className="text-xs font-semibold text-slate-500">Question: {item.q}</p>
-                <p className="text-sm font-medium text-slate-900">{item.res.answer}</p>
+              <div key={idx} className="py-4 first:pt-2 last:pb-0 space-y-1.5">
+                <p className="text-xs font-semibold text-[#1B4332]">Question: {item.q}</p>
+                <p className="text-sm font-semibold text-[#0F1E36] leading-relaxed">{item.res.answer}</p>
                 <p className="text-xs text-slate-500">
                   Analysis scope:{' '}
                   {item.res.intent

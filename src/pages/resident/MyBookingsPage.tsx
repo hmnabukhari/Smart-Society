@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Star } from 'lucide-react';
+import { CalendarCheck, Plus, Star } from 'lucide-react';
 import { api, getApiErrorMessage, type BookingItem } from '../../services/api';
 import {
   EmptyState,
@@ -87,30 +87,31 @@ export function MyBookingsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">My Service Bookings</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">My Service Bookings</h1>
           <p className="mt-1 text-sm text-slate-600">
             Track service progress, cancel upcoming requests, or rate completed jobs.
           </p>
         </div>
         <Link
           to="/resident/services"
-          className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
         >
-          New Service Booking
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          <span>New Service Booking</span>
         </Link>
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1.5 bg-[#EAE7DF] rounded-xl w-fit">
         {STATUS_FILTERS.map((status) => (
           <button
             key={status}
             type="button"
             onClick={() => setStatusFilter(status)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
               statusFilter === status
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-[#0F1E36] shadow-sm'
+                : 'text-slate-600 hover:text-[#0F1E36]'
             }`}
           >
             {status}
@@ -136,30 +137,35 @@ export function MyBookingsPage() {
             return (
               <div
                 key={b._id}
-                className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                className="surface-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
               >
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h2 className="text-base font-semibold text-slate-900">
-                      {b.vendorId?.businessName || 'Service Provider'}
-                    </h2>
-                    <StatusBadge status={b.status} />
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332] mt-0.5">
+                    <CalendarCheck className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <p className="text-sm text-slate-700">{b.problemDescription}</p>
-                  <p className="text-xs text-slate-500">
-                    {b.categoryId?.name} · {b.scheduledDate} · {b.timeSlot} ·{' '}
-                    <span className="font-mono font-medium text-slate-700 tabular-nums">
-                      {formatCurrencyPKR(b.estimatedPrice)}
-                    </span>
-                  </p>
-                  {b.vendorNotes && (
-                    <p className="text-xs text-slate-600">
-                      Provider note: <span className="italic">{b.vendorNotes}</span>
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-base font-bold text-[#0F1E36]">
+                        {b.vendorId?.businessName || 'Service Provider'}
+                      </h2>
+                      <StatusBadge status={b.status} />
+                    </div>
+                    <p className="text-sm text-slate-700">{b.problemDescription}</p>
+                    <p className="text-xs text-slate-500">
+                      {b.categoryId?.name} · {b.scheduledDate} · {b.timeSlot} ·{' '}
+                      <span className="font-mono font-semibold text-[#0F1E36] tabular-nums">
+                        {formatCurrencyPKR(b.estimatedPrice)}
+                      </span>
                     </p>
-                  )}
+                    {b.vendorNotes && (
+                      <p className="text-xs text-[#1B4332] font-medium">
+                        Provider note: <span className="italic">{b.vendorNotes}</span>
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0 pl-13 lg:pl-0">
                   {canCancel && (
                     <button
                       type="button"
@@ -167,7 +173,7 @@ export function MyBookingsPage() {
                         setActionError('');
                         setCancelTarget(b);
                       }}
-                      className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
+                      className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap transition-colors"
                     >
                       Cancel Booking
                     </button>
@@ -179,14 +185,14 @@ export function MyBookingsPage() {
                         setActionError('');
                         setReviewTarget(b);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#143326] whitespace-nowrap transition-colors"
                     >
                       <Star className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Rate & Review</span>
                     </button>
                   )}
                   {b.hasReview && (
-                    <span className="text-xs font-medium text-emerald-700">Review submitted</span>
+                    <span className="text-xs font-semibold text-[#1B4332]">Review submitted</span>
                   )}
                 </div>
               </div>
@@ -203,13 +209,13 @@ export function MyBookingsPage() {
       >
         <div className="space-y-4">
           {actionError && <ErrorBanner message={actionError} />}
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-600 leading-relaxed">
             Are you sure you want to cancel your booking with{' '}
             <strong>{cancelTarget?.vendorId?.businessName}</strong> on{' '}
             <strong>{cancelTarget?.scheduledDate}</strong>?
           </p>
           <div>
-            <label htmlFor="cancel-reason" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="cancel-reason" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
               Cancellation Reason (Optional)
             </label>
             <input
@@ -218,14 +224,14 @@ export function MyBookingsPage() {
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
               placeholder="e.g. Rescheduling to another day"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
-          <div className="flex justify-end gap-3">
+          <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
               onClick={() => setCancelTarget(null)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="rounded-xl border border-[#D5D1C7] px-4 py-2 text-sm font-medium text-[#0F1E36] hover:bg-[#F7F6F2]"
             >
               Keep Booking
             </button>
@@ -236,7 +242,7 @@ export function MyBookingsPage() {
                 cancelTarget &&
                 cancelMutation.mutate({ id: cancelTarget._id, reason: cancelReason.trim() })
               }
-              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
             >
               {cancelMutation.isPending ? 'Cancelling...' : 'Confirm Cancellation'}
             </button>
@@ -253,7 +259,7 @@ export function MyBookingsPage() {
         <form onSubmit={handleReviewSubmit} className="space-y-4">
           {actionError && <ErrorBanner message={actionError} />}
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-2">Star Rating</span>
+            <span className="block text-xs font-semibold text-[#0F1E36] mb-2">Star Rating</span>
             <div className="flex items-center gap-2">
               {[1, 2, 3, 4, 5].map((star) => (
                 <button
@@ -261,7 +267,7 @@ export function MyBookingsPage() {
                   type="button"
                   onClick={() => setRating(star)}
                   aria-label={`Rate ${star} stars`}
-                  className="p-1.5 rounded-lg border border-slate-200 hover:border-amber-400"
+                  className="p-2 rounded-xl border border-[#E6E4DD] hover:border-amber-400 transition-colors"
                 >
                   <Star
                     className={`w-5 h-5 ${
@@ -270,12 +276,12 @@ export function MyBookingsPage() {
                   />
                 </button>
               ))}
-              <span className="ml-2 text-sm font-mono font-semibold text-slate-900">{rating} / 5</span>
+              <span className="ml-2 text-sm font-mono font-bold text-[#0F1E36]">{rating} / 5</span>
             </div>
           </div>
 
           <div>
-            <label htmlFor="review-comment" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="review-comment" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
               Written Review
             </label>
             <textarea
@@ -285,22 +291,22 @@ export function MyBookingsPage() {
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               placeholder="Share feedback on punctuality, quality, and pricing..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
 
-          <div className="flex justify-end gap-3">
+          <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
               onClick={() => setReviewTarget(null)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="rounded-xl border border-[#D5D1C7] px-4 py-2 text-sm font-medium text-[#0F1E36] hover:bg-[#F7F6F2]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={reviewMutation.isPending}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              className="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#143326] disabled:opacity-60"
             >
               {reviewMutation.isPending ? 'Submitting...' : 'Submit Review'}
             </button>

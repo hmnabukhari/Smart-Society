@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Wrench } from 'lucide-react';
 import { api, getApiErrorMessage, type ServiceCategoryItem } from '../../services/api';
 import { ErrorBanner, LoadingState, Modal } from '../../components/common/CommonUI';
 
@@ -47,7 +47,7 @@ export function ManageCategoriesPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Service Categories</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">Service Categories</h1>
           <p className="mt-1 text-sm text-slate-600">
             Configure service marketplace categories used by vendors and AI service classification.
           </p>
@@ -55,7 +55,7 @@ export function ManageCategoriesPage() {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap self-start sm:self-auto"
+          className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>Add Category</span>
@@ -69,22 +69,27 @@ export function ManageCategoriesPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {categories.map((cat) => (
-            <div key={cat._id} className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col justify-between">
+            <div key={cat._id} className="surface-card surface-card-hover rounded-2xl p-5 flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <h2 className="text-base font-semibold text-slate-900">{cat.name}</h2>
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332]">
+                      <Wrench className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <h2 className="text-base font-bold text-[#0F1E36]">{cat.name}</h2>
+                  </div>
                   <button
                     type="button"
                     onClick={() => deleteMutation.mutate(cat._id)}
                     aria-label={`Delete category ${cat.name}`}
-                    className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-                <p className="mt-1.5 text-sm text-slate-600">{cat.description}</p>
+                <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">{cat.description}</p>
               </div>
-              <p className="mt-4 text-xs font-mono text-slate-400">/{cat.slug}</p>
+              <p className="mt-4 pt-3 border-t border-[#EFECE4] text-xs font-mono text-slate-400">/{cat.slug}</p>
             </div>
           ))}
         </div>
@@ -100,7 +105,7 @@ export function ManageCategoriesPage() {
         >
           {error && <ErrorBanner message={error} />}
           <div>
-            <label htmlFor="cat-name" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="cat-name" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
               Category Name
             </label>
             <input
@@ -110,11 +115,11 @@ export function ManageCategoriesPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Pest Control"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
           <div>
-            <label htmlFor="cat-desc" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="cat-desc" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
               Description
             </label>
             <textarea
@@ -123,21 +128,21 @@ export function ManageCategoriesPage() {
               required
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#D5D1C7] px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="rounded-xl border border-[#D5D1C7] px-4 py-2 text-sm font-medium text-[#0F1E36] hover:bg-[#F7F6F2]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#143326]"
             >
               {createMutation.isPending ? 'Saving...' : 'Create Category'}
             </button>

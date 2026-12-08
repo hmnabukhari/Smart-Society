@@ -75,12 +75,12 @@ export function DashboardLayout() {
   const navItems =
     user.role === 'admin' ? ADMIN_NAV : user.role === 'vendor' ? VENDOR_NAV : RESIDENT_NAV;
 
-  const roleMeta =
+  const roleLabel =
     user.role === 'admin'
-      ? { label: 'Society Management', sidebarBg: 'bg-[#0B1120]', accentText: 'text-sky-300', activeBg: 'bg-sky-600/20 text-white border-sky-400/40' }
+      ? 'Society Management'
       : user.role === 'vendor'
-      ? { label: 'Service Provider Portal', sidebarBg: 'bg-[#172033]', accentText: 'text-amber-300', activeBg: 'bg-amber-500/20 text-white border-amber-400/40' }
-      : { label: 'Resident Portal', sidebarBg: 'bg-slate-900', accentText: 'text-teal-300', activeBg: 'bg-teal-600/25 text-white border-teal-400/40' };
+      ? 'Service Provider Portal'
+      : 'Resident Portal';
 
   const handleLogout = async () => {
     await logout();
@@ -91,16 +91,16 @@ export function DashboardLayout() {
     <div className="flex h-full flex-col justify-between">
       <div>
         <div className="flex items-center justify-between px-5 py-5 border-b border-white/10">
-          <Link to={navItems[0].to} className="flex items-center gap-2.5 text-white">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10">
-              <Building2 className="w-4 h-4 text-white" aria-hidden="true" />
+          <Link to={navItems[0].to} className="flex items-center gap-3 text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#8FB89D]/35 bg-[#1B4332]/85 text-[#DCE8E0] shadow-xs">
+              <Building2 className="w-4 h-4" aria-hidden="true" />
             </div>
             <div>
               <span className="block text-base font-bold tracking-tight font-display">
                 SmartSociety
               </span>
-              <span className={`block text-[11px] font-medium ${roleMeta.accentText}`}>
-                {roleMeta.label}
+              <span className="block text-[11px] font-medium text-[#95B89E]">
+                {roleLabel}
               </span>
             </div>
           </Link>
@@ -108,7 +108,7 @@ export function DashboardLayout() {
             type="button"
             onClick={() => setMobileOpen(false)}
             aria-label="Close navigation menu"
-            className="lg:hidden rounded-lg p-1.5 text-slate-300 hover:bg-white/10"
+            className="lg:hidden rounded-xl p-1.5 text-slate-300 hover:bg-white/10"
           >
             <X className="w-5 h-5" />
           </button>
@@ -123,35 +123,44 @@ export function DashboardLayout() {
                 to={item.to}
                 onClick={() => setMobileOpen(false)}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                  `group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
                     isActive
-                      ? `${roleMeta.activeBg} border`
-                      : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+                      ? 'bg-[#1B4332] text-white border border-[#8FB89D]/35 shadow-sm'
+                      : 'text-slate-300 hover:bg-white/6 hover:text-white border border-transparent'
                   }`
                 }
               >
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
+                {({ isActive }) => (
+                  <>
+                    <Icon
+                      className={`w-4 h-4 shrink-0 transition-colors ${
+                        isActive ? 'text-[#DCE8E0]' : 'text-slate-400 group-hover:text-[#95B89E]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </>
+                )}
               </NavLink>
             );
           })}
         </nav>
       </div>
 
-      <div className="border-t border-white/10 p-4">
+      <div className="border-t border-white/10 p-4 bg-[#07101F]/70">
         <div className="flex items-center gap-3 mb-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-semibold text-white">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-bold bg-[#1B4332]/85 text-[#DCE8E0] border border-[#8FB89D]/30">
             {getInitials(user.fullName)}
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-white">{user.fullName}</p>
+            <p className="truncate text-sm font-semibold text-white">{user.fullName}</p>
             <p className="truncate text-xs text-slate-400">{user.email}</p>
           </div>
         </div>
         <button
           type="button"
           onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/12 transition-colors whitespace-nowrap"
         >
           <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Sign Out</span>
@@ -161,9 +170,9 @@ export function DashboardLayout() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen app-canvas flex">
       {/* Desktop Sidebar */}
-      <aside className={`hidden lg:block w-64 shrink-0 ${roleMeta.sidebarBg} sticky top-0 h-screen overflow-y-auto`}>
+      <aside className="hidden lg:block w-64 shrink-0 bg-gradient-to-b from-[#0A1527] via-[#0F1E36] to-[#12263A] sticky top-0 h-screen overflow-y-auto border-r border-[#091426]/40">
         {SidebarContent}
       </aside>
 
@@ -171,11 +180,11 @@ export function DashboardLayout() {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/60"
+            className="fixed inset-0 bg-[#091426]/65 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className={`relative w-72 max-w-[85vw] ${roleMeta.sidebarBg} h-full overflow-y-auto z-10`}>
+          <aside className="relative w-72 max-w-[85vw] bg-gradient-to-b from-[#0A1527] via-[#0F1E36] to-[#12263A] h-full overflow-y-auto z-10 shadow-2xl">
             {SidebarContent}
           </aside>
         </div>
@@ -183,35 +192,40 @@ export function DashboardLayout() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-8 h-14">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-[#E6E4DD] bg-white/90 backdrop-blur-md px-4 sm:px-8 h-14">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+              className="lg:hidden rounded-xl p-1.5 text-[#0F1E36] hover:bg-[#F4F3EE]"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm text-slate-600 min-w-0">
-              <span className="font-semibold text-slate-900 truncate">
+              <span className="font-bold text-[#0F1E36] truncate font-display">
                 {society?.name || 'Oakridge Residences'}
               </span>
-              <span aria-hidden="true" className="hidden sm:inline text-slate-300">
+              <span aria-hidden="true" className="hidden sm:inline text-[#D5D1C7]">
                 /
               </span>
-              <span className="hidden sm:inline capitalize whitespace-nowrap">{user.role} Workspace</span>
+              <span className="hidden sm:inline capitalize font-medium text-[#2D5A43] whitespace-nowrap">
+                {user.role} Workspace
+              </span>
             </div>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs text-slate-500 whitespace-nowrap">
-              {user.fullName}
-            </span>
+            <div className="hidden sm:flex items-center gap-2.5 text-xs text-slate-600">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EBF2ED] font-bold text-[#1B4332] text-[11px] border border-[#DCE8E0]">
+                {getInitials(user.fullName)}
+              </span>
+              <span className="font-semibold text-[#0F1E36] whitespace-nowrap">{user.fullName}</span>
+            </div>
             <button
               type="button"
               onClick={handleLogout}
-              className="lg:hidden rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="lg:hidden rounded-xl border border-[#D5D1C7] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F1E36] hover:bg-[#F7F6F2] whitespace-nowrap shrink-0"
             >
               Sign Out
             </button>

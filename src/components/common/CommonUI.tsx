@@ -15,30 +15,67 @@ export function StatCard({
   value,
   subtext,
   tone = 'neutral',
+  icon: Icon,
 }: {
   label: string;
   value: string | number;
   subtext?: string;
   tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'accent';
+  icon?: React.ComponentType<{ className?: string }>;
 }) {
-  const toneBorder =
+  const toneStyles =
     tone === 'danger'
-      ? 'border-red-200 bg-red-50/40'
+      ? {
+          card: 'border-red-200/90 bg-gradient-to-br from-white to-red-50/45',
+          iconWrap: 'bg-red-100/85 text-red-700',
+          valueText: 'text-red-950',
+        }
       : tone === 'warning'
-      ? 'border-amber-200 bg-amber-50/40'
+      ? {
+          card: 'border-amber-200/85 bg-gradient-to-br from-white to-[#FDF9EE]',
+          iconWrap: 'bg-amber-100/80 text-amber-800',
+          valueText: 'text-[#0F1E36]',
+        }
       : tone === 'success'
-      ? 'border-emerald-200 bg-emerald-50/40'
+      ? {
+          card: 'border-[#DCE8E0] bg-gradient-to-br from-white to-[#F2F7F4]',
+          iconWrap: 'bg-[#DCE8E0] text-[#1B4332]',
+          valueText: 'text-[#1B4332]',
+        }
       : tone === 'accent'
-      ? 'border-sky-200 bg-sky-50/40'
-      : 'border-slate-200 bg-white';
+      ? {
+          card: 'border-[#D5DDE8] bg-gradient-to-br from-white to-[#F2F5FA]',
+          iconWrap: 'bg-[#0F1E36]/10 text-[#0F1E36]',
+          valueText: 'text-[#0F1E36]',
+        }
+      : {
+          card: 'border-[#E6E4DD] bg-white',
+          iconWrap: 'bg-[#EBF2ED] text-[#2D5A43]',
+          valueText: 'text-[#0F1E36]',
+        };
 
   return (
-    <div className={`rounded-xl border p-5 ${toneBorder}`}>
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums font-mono">
-        {value}
-      </p>
-      {subtext && <p className="mt-1 text-xs text-slate-600">{subtext}</p>}
+    <div
+      className={`rounded-2xl border p-5 shadow-[0_1px_2px_rgba(15,30,54,0.03),0_6px_18px_-6px_rgba(15,30,54,0.05)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_6px_22px_-6px_rgba(15,30,54,0.09)] flex flex-col justify-between ${toneStyles.card}`}
+    >
+      <div className="flex items-start justify-between gap-2.5 min-h-[2.25rem]">
+        <p className="text-[11px] font-semibold tracking-wider uppercase leading-snug text-slate-500 pt-0.5">
+          {label}
+        </p>
+        {Icon && (
+          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneStyles.iconWrap}`}>
+            <Icon className="w-4 h-4" aria-hidden="true" />
+          </div>
+        )}
+      </div>
+      <div>
+        <p
+          className={`mt-2.5 text-2xl sm:text-[1.75rem] font-bold tracking-tight tabular-nums font-mono leading-none ${toneStyles.valueText}`}
+        >
+          {value}
+        </p>
+        {subtext && <p className="mt-2 text-xs text-slate-500 leading-snug">{subtext}</p>}
+      </div>
     </div>
   );
 }
@@ -46,26 +83,26 @@ export function StatCard({
 export function StatusBadge({ status }: { status: string }) {
   const normalized = status.toLowerCase();
 
-  let style = 'border-slate-200 bg-slate-50 text-slate-700';
+  let style = 'border-[#E6E4DD] bg-[#F7F6F2] text-[#0F1E36]';
   let Icon = Clock;
 
   if (['completed', 'resolved', 'closed', 'occupied', 'accepted', 'active', 'available'].includes(normalized)) {
-    style = 'border-emerald-200 bg-emerald-50 text-emerald-800';
+    style = 'border-[#B9D3C2] bg-[#EBF2ED] text-[#1B4332]';
     Icon = CheckCircle2;
   } else if (['critical', 'rejected', 'cancelled', 'inactive', 'unavailable'].includes(normalized)) {
     style = 'border-red-200 bg-red-50 text-red-800';
     Icon = normalized === 'critical' ? ShieldAlert : XCircle;
   } else if (['high', 'in progress', 'assigned', 'under review'].includes(normalized)) {
-    style = 'border-amber-200 bg-amber-50 text-amber-800';
+    style = 'border-amber-200 bg-amber-50/90 text-amber-800';
     Icon = normalized === 'high' ? AlertTriangle : Wrench;
   } else if (normalized === 'low') {
-    style = 'border-sky-200 bg-sky-50 text-sky-800';
+    style = 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0F1E36]';
     Icon = CheckCircle2;
   }
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap shrink-0 ${style}`}
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap shrink-0 ${style}`}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>{status}</span>
@@ -79,8 +116,15 @@ export function LoadingState({ rows = 4 }: { rows?: number }) {
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="h-14 w-full rounded-lg border border-slate-200 bg-slate-100/70 animate-pulse"
-        />
+          className="h-16 w-full rounded-2xl border border-[#E6E4DD] bg-white/90 p-4 flex items-center gap-4 animate-pulse"
+        >
+          <div className="h-9 w-9 rounded-xl bg-[#EBF2ED] shrink-0" />
+          <div className="flex-1 space-y-2">
+            <div className="h-3 w-1/3 rounded bg-[#E6E4DD]" />
+            <div className="h-2.5 w-1/2 rounded bg-[#F4F3EE]" />
+          </div>
+          <div className="h-6 w-20 rounded-lg bg-[#F4F3EE] shrink-0" />
+        </div>
       ))}
     </div>
   );
@@ -96,12 +140,12 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-      <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+    <div className="rounded-2xl border border-dashed border-[#D5D1C7] bg-white px-6 py-12 text-center">
+      <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EBF2ED] text-[#1B4332]">
         <Inbox className="w-5 h-5" aria-hidden="true" />
       </div>
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-      <p className="mt-1 text-sm text-slate-600 max-w-md mx-auto">{description}</p>
+      <h3 className="text-sm font-semibold text-[#0F1E36]">{title}</h3>
+      <p className="mt-1 text-sm text-slate-600 max-w-md mx-auto leading-relaxed">{description}</p>
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
@@ -111,9 +155,9 @@ export function ErrorBanner({ message }: { message: string }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+      className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-800"
     >
-      <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+      <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
       <span>{message}</span>
     </div>
   );
@@ -145,23 +189,23 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#091426]/60 backdrop-blur-xs p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-heading"
     >
       <div
-        className={`w-full ${maxWidth} rounded-xl border border-slate-200 bg-white shadow-xl max-h-[90vh] flex flex-col`}
+        className={`w-full ${maxWidth} rounded-2xl border border-[#E6E4DD] bg-white shadow-2xl max-h-[90vh] flex flex-col animate-modal-enter`}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h2 id="modal-heading" className="text-base font-semibold text-slate-900">
+        <div className="flex items-center justify-between border-b border-[#EFECE4] px-6 py-4">
+          <h2 id="modal-heading" className="text-base font-bold text-[#0F1E36]">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            className="rounded-xl p-1.5 text-slate-400 hover:bg-[#F4F3EE] hover:text-[#0F1E36] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -198,7 +242,7 @@ export function ConfirmDialog({
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          className="rounded-xl border border-[#D5D1C7] bg-white px-4 py-2 text-sm font-medium text-[#0F1E36] hover:bg-[#F7F6F2] whitespace-nowrap shrink-0 transition-colors"
         >
           Cancel
         </button>
@@ -206,8 +250,8 @@ export function ConfirmDialog({
           type="button"
           disabled={loading}
           onClick={onConfirm}
-          className={`rounded-lg px-4 py-2 text-sm font-medium text-white whitespace-nowrap shrink-0 disabled:opacity-60 ${
-            danger ? 'bg-red-600 hover:bg-red-700' : 'bg-slate-900 hover:bg-slate-800'
+          className={`rounded-xl px-4 py-2 text-sm font-semibold text-white whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors ${
+            danger ? 'bg-red-600 hover:bg-red-700' : 'bg-[#1B4332] hover:bg-[#143326]'
           }`}
         >
           {loading ? 'Processing...' : confirmLabel}

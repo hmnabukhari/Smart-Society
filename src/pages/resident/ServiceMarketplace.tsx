@@ -1,7 +1,15 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { BrainCircuit, CheckCircle2, Search, Sparkles, Star } from 'lucide-react';
+import {
+  ArrowRight,
+  BrainCircuit,
+  CheckCircle2,
+  Search,
+  Sparkles,
+  Star,
+  Wrench,
+} from 'lucide-react';
 import {
   api,
   getApiErrorMessage,
@@ -24,6 +32,12 @@ interface ClassificationResponse {
   reason: string;
   aiSource: string;
 }
+
+const QUICK_SYMPTOMS = [
+  'My kitchen sink keeps leaking',
+  'Bedroom AC is not cooling well',
+  'Circuit breaker keeps tripping',
+];
 
 export function ServiceMarketplace() {
   const [search, setSearch] = useState('');
@@ -114,100 +128,123 @@ export function ServiceMarketplace() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Service Marketplace</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">
+          Service Marketplace
+        </h1>
         <p className="mt-1 text-sm text-slate-600">
           Describe your home maintenance issue for AI category detection or filter verified providers directly.
         </p>
       </div>
 
-      {/* AI Feature 1 + 3: Smart Service Classification & Vendor Recommendation */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-          <BrainCircuit className="w-4 h-4 text-teal-700" aria-hidden="true" />
-          <span>AI Smart Service Assistant</span>
-        </div>
-        <p className="mt-1 text-xs text-slate-600">
-          Describe what needs fixing (e.g., &ldquo;My kitchen sink keeps leaking&rdquo;) and we will identify the service category and rank the best available providers.
-        </p>
-
-        <form onSubmit={handleAnalyzeProblem} className="mt-4 flex flex-col sm:flex-row gap-3">
-          <input
-            type="text"
-            value={problemText}
-            onChange={(e) => setProblemText(e.target.value)}
-            placeholder="Describe your maintenance issue..."
-            aria-label="Describe your maintenance issue"
-            className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={classifyMutation.isPending}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 disabled:opacity-60"
-          >
-            <Sparkles className="w-4 h-4" aria-hidden="true" />
-            <span>{classifyMutation.isPending ? 'Analyzing...' : 'Classify & Recommend'}</span>
-          </button>
-        </form>
-
-        {aiError && (
-          <div className="mt-3">
-            <ErrorBanner message={aiError} />
-          </div>
-        )}
-
-        {aiClassification && (
-          <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50/60 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <CheckCircle2 className="w-4 h-4 text-teal-700" aria-hidden="true" />
-                <span>
-                  Detected Category: {aiClassification.category} ({aiClassification.suggestedService})
-                </span>
-                <span className="text-xs font-mono text-teal-800 tabular-nums">
-                  · {Math.round(aiClassification.confidence * 100)}% confidence
-                </span>
-              </div>
-              <p className="text-xs text-slate-600">{aiClassification.reason}</p>
+      {/* AI Smart Service Assistant */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#091426] via-[#0F1E36] to-[#1B4332] p-6 text-white shadow-md border border-[#1E3554]">
+        <div className="absolute inset-0 hero-grid-pattern opacity-30" aria-hidden="true" />
+        <div className="relative space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1B4332]/85 border border-[#8FB89D]/35 text-[#DCE8E0]">
+              <BrainCircuit className="w-5 h-5" aria-hidden="true" />
             </div>
+            <div>
+              <h2 className="text-base font-bold text-white">AI Smart Service Assistant</h2>
+              <p className="mt-0.5 text-xs text-slate-200/90 max-w-2xl leading-relaxed">
+                Describe what needs fixing in plain English and we will detect the service category and rank the top-rated available providers.
+              </p>
+            </div>
+          </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <label htmlFor="override-cat" className="text-xs font-medium text-slate-700 whitespace-nowrap">
-                Confirm / Adjust:
-              </label>
-              <select
-                id="override-cat"
-                value={selectedCategory}
-                onChange={(e) => void handleConfirmOrOverrideCategory(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-              >
-                <option value="">All Categories</option>
-                {categories.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+          <form onSubmit={handleAnalyzeProblem} className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="text"
+              value={problemText}
+              onChange={(e) => setProblemText(e.target.value)}
+              placeholder="Describe your maintenance issue (e.g. My kitchen sink keeps leaking)..."
+              aria-label="Describe your maintenance issue"
+              className="flex-1 rounded-xl border border-white/20 bg-white/95 px-4 py-2.5 text-sm text-[#0F1E36] placeholder:text-slate-500"
+            />
+            <button
+              type="submit"
+              disabled={classifyMutation.isPending}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#EBF2ED] px-5 py-2.5 text-sm font-bold text-[#0F1E36] hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors"
+            >
+              <Sparkles className="w-4 h-4 text-[#1B4332]" aria-hidden="true" />
+              <span>{classifyMutation.isPending ? 'Analyzing...' : 'Classify & Recommend'}</span>
+            </button>
+          </form>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[#95B89E] font-medium">Try example:</span>
+            {QUICK_SYMPTOMS.map((sample) => (
               <button
+                key={sample}
                 type="button"
                 onClick={() => {
-                  setRankedVendors(null);
-                  setAiClassification(null);
-                  setSelectedCategory('');
+                  setProblemText(sample);
+                  setAiError('');
+                  classifyMutation.mutate(sample);
                 }}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 underline whitespace-nowrap"
+                className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-slate-100 hover:bg-white/20 transition-colors"
               >
-                Clear
+                {sample}
               </button>
-            </div>
+            ))}
           </div>
-        )}
+
+          {aiError && <ErrorBanner message={aiError} />}
+
+          {aiClassification && (
+            <div className="rounded-xl border border-[#B9D3C2] bg-white text-[#0F1E36] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#0F1E36]">
+                  <CheckCircle2 className="w-4 h-4 text-[#1B4332] shrink-0" aria-hidden="true" />
+                  <span>
+                    Detected Category: {aiClassification.category} ({aiClassification.suggestedService})
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-[#1B4332] tabular-nums">
+                    · {Math.round(aiClassification.confidence * 100)}% confidence
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600">{aiClassification.reason}</p>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <label htmlFor="override-cat" className="text-xs font-semibold text-[#0F1E36] whitespace-nowrap">
+                  Adjust:
+                </label>
+                <select
+                  id="override-cat"
+                  value={selectedCategory}
+                  onChange={(e) => void handleConfirmOrOverrideCategory(e.target.value)}
+                  className="rounded-xl border border-[#D5D1C7] bg-white px-3 py-1.5 text-xs font-medium text-[#0F1E36]"
+                >
+                  <option value="">All Categories</option>
+                  {categories.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRankedVendors(null);
+                    setAiClassification(null);
+                    setSelectedCategory('');
+                  }}
+                  className="text-xs font-semibold text-slate-600 hover:text-[#0F1E36] underline whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Filters Toolbar */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="surface-card rounded-2xl p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               type="search"
               value={search}
@@ -217,7 +254,7 @@ export function ServiceMarketplace() {
               }}
               placeholder="Search vendors..."
               aria-label="Search vendors"
-              className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              className="w-full rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] pl-10 pr-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
             />
           </div>
 
@@ -228,7 +265,7 @@ export function ServiceMarketplace() {
               setSelectedCategory(e.target.value);
               setRankedVendors(null);
             }}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+            className="rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
           >
             <option value="">All Service Categories</option>
             {categories.map((c) => (
@@ -245,7 +282,7 @@ export function ServiceMarketplace() {
               setMaxPrice(e.target.value);
               setRankedVendors(null);
             }}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+            className="rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
           >
             <option value="">Any Price</option>
             <option value="1200">Up to PKR 1,200</option>
@@ -261,7 +298,7 @@ export function ServiceMarketplace() {
               setMinRating(e.target.value);
               setRankedVendors(null);
             }}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+            className="rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
           >
             <option value="">Any Rating</option>
             <option value="4.5">4.5+ Stars</option>
@@ -269,7 +306,7 @@ export function ServiceMarketplace() {
             <option value="3">3.0+ Stars</option>
           </select>
 
-          <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none px-1">
+          <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#0F1E36] cursor-pointer select-none px-2 py-1.5 rounded-xl hover:bg-[#F2F7F4]">
             <input
               type="checkbox"
               checked={availableOnly}
@@ -277,7 +314,7 @@ export function ServiceMarketplace() {
                 setAvailableOnly(e.target.checked);
                 setRankedVendors(null);
               }}
-              className="h-4 w-4 rounded border-slate-300 text-slate-900"
+              className="h-4 w-4 rounded border-[#D5D1C7] text-[#1B4332]"
             />
             <span>Available now only</span>
           </label>
@@ -304,7 +341,7 @@ export function ServiceMarketplace() {
                 setAvailableOnly(false);
                 setRankedVendors(null);
               }}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
+              className="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#143326]"
             >
               Reset Filters
             </button>
@@ -321,31 +358,38 @@ export function ServiceMarketplace() {
             return (
               <article
                 key={v._id}
-                className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col justify-between hover:border-slate-300 transition-colors"
+                className="surface-card surface-card-hover rounded-2xl p-5 flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-medium text-teal-700">
-                      <span>{catName}</span>
-                      {v.recommendationScore !== undefined && (
-                        <span>
-                          {' '}
-                          · #{idx + 1} Match ({v.recommendationScore}/100)
-                        </span>
-                      )}
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332]">
+                        <Wrench className="w-4 h-4" aria-hidden="true" />
+                      </div>
+                      <div className="text-xs font-semibold text-[#1B4332]">
+                        <span>{catName}</span>
+                        {v.recommendationScore !== undefined && (
+                          <span className="text-[#0F1E36]">
+                            {' '}
+                            · #{idx + 1} Match ({v.recommendationScore}/100)
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <StatusBadge status={v.availability?.isAvailable ? 'Available' : 'Unavailable'} />
                   </div>
 
-                  <h3 className="mt-2 text-base font-bold text-slate-900">{v.businessName}</h3>
-                  <p className="mt-1.5 text-sm text-slate-600 line-clamp-2">{v.description}</p>
+                  <h3 className="mt-3.5 text-base font-bold text-[#0F1E36]">{v.businessName}</h3>
+                  <p className="mt-1.5 text-sm text-slate-600 line-clamp-2 leading-relaxed">
+                    {v.description}
+                  </p>
 
                   {v.matchReason && (
-                    <p className="mt-2 text-xs text-teal-800 font-medium">{v.matchReason}</p>
+                    <p className="mt-2.5 text-xs text-[#1B4332] font-semibold">{v.matchReason}</p>
                   )}
 
                   <div className="mt-4 flex items-center gap-3 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1 font-semibold text-slate-900 tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-bold text-[#0F1E36] tabular-nums">
                       <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" aria-hidden="true" />
                       {v.averageRating.toFixed(1)} ({v.totalReviews})
                     </span>
@@ -354,9 +398,9 @@ export function ServiceMarketplace() {
                   </div>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                <div className="mt-5 pt-4 border-t border-[#EFECE4] flex items-center justify-between gap-3">
                   <div>
-                    <span className="text-sm font-bold font-mono text-slate-900 tabular-nums">
+                    <span className="text-base font-bold font-mono text-[#0F1E36] tabular-nums">
                       {formatCurrencyPKR(v.basePrice)}
                     </span>
                     <span className="block text-[11px] text-slate-500">{v.priceUnit}</span>
@@ -365,9 +409,10 @@ export function ServiceMarketplace() {
                   <Link
                     to={`/resident/vendors/${v._id}`}
                     state={{ problemDescription: problemText, aiDetectedCategory: aiClassification?.category }}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#143326] transition-colors whitespace-nowrap shrink-0"
                   >
-                    View & Book
+                    <span>View & Book</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
                 </div>
               </article>

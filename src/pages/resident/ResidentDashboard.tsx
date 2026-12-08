@@ -1,6 +1,15 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ArrowRight, Star, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Building2,
+  CalendarCheck,
+  CheckCircle2,
+  Clock,
+  Star,
+  Wrench,
+} from 'lucide-react';
 import { api, type BookingItem, type ComplaintItem, type VendorItem } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -42,63 +51,101 @@ export function ResidentDashboard() {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Welcome back, {user?.fullName}
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {resident ? `${resident.block} · Unit ${resident.unitNumber}` : 'Residential Unit'} ·{' '}
-            Manage your home services and society requests.
-          </p>
-        </div>
+      {/* Resident Hero Banner */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#091426] via-[#0F1E36] to-[#1B4332] p-6 sm:p-8 text-white shadow-lg border border-[#1E3554]">
+        <img
+          src="/src/assets/images/community_pavilion_hero_1796675122721.jpg"
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 h-full w-full object-cover opacity-40"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-r from-[#091426]/95 via-[#0F1E36]/84 to-[#1B4332]/72"
+          aria-hidden="true"
+        />
+        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#95B89E]">
+              <Building2 className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {resident ? `${resident.block} · Unit ${resident.unitNumber}` : 'Residential Unit'}
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              Welcome back, {user?.fullName}
+            </h1>
+            <p className="text-sm text-slate-200/90 leading-relaxed max-w-xl">
+              Book verified technicians for your home, monitor ongoing society maintenance requests, and access community doctors, tutors, and fitness clubs.
+            </p>
+          </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <Link
-            to="/resident/complaints"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <AlertCircle className="w-4 h-4" aria-hidden="true" />
-            <span>Report Issue</span>
-          </Link>
-          <Link
-            to="/resident/services"
-            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
-          >
-            <Wrench className="w-4 h-4" aria-hidden="true" />
-            <span>Book a Service</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Link
+              to="/resident/complaints"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 backdrop-blur-xs px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap"
+            >
+              <AlertCircle className="w-4 h-4 text-[#DCE8E0]" aria-hidden="true" />
+              <span>Report Issue</span>
+            </Link>
+            <Link
+              to="/resident/services"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#EBF2ED] px-5 py-2.5 text-sm font-bold text-[#0F1E36] shadow-sm hover:bg-white transition-colors whitespace-nowrap"
+            >
+              <Wrench className="w-4 h-4 text-[#1B4332]" aria-hidden="true" />
+              <span>Book a Service</span>
+            </Link>
+          </div>
         </div>
-      </div>
+      </section>
 
+      {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Total Bookings" value={data.kpis.totalBookings} subtext="All-time service requests" />
+        <StatCard
+          label="Total Bookings"
+          value={data.kpis.totalBookings}
+          subtext="All-time service requests"
+          icon={CalendarCheck}
+        />
         <StatCard
           label="Active & Pending"
           value={data.kpis.pendingBookings}
           subtext="Awaiting completion"
           tone="warning"
+          icon={Clock}
         />
         <StatCard
           label="Completed Services"
           value={data.kpis.completedBookings}
           subtext="Ready to rate & review"
           tone="success"
+          icon={CheckCircle2}
         />
         <StatCard
           label="Open Complaints"
           value={data.kpis.activeComplaints}
           subtext="In management queue"
           tone={data.kpis.activeComplaints > 0 ? 'accent' : 'neutral'}
+          icon={AlertCircle}
         />
       </div>
 
+      {/* Recent Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <section className="surface-card rounded-2xl p-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-slate-900">Recent Service Bookings</h2>
-            <Link to="/resident/bookings" className="text-xs font-medium text-teal-700 hover:underline">
-              View all
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332]">
+                <CalendarCheck className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <h2 className="text-base font-bold text-[#0F1E36]">Recent Service Bookings</h2>
+            </div>
+            <Link
+              to="/resident/bookings"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] hover:text-[#143326] hover:underline"
+            >
+              <span>View all</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Link>
           </div>
           {data.recentBookings.length === 0 ? (
@@ -107,11 +154,11 @@ export function ResidentDashboard() {
               description="Explore the service marketplace to book a plumber, electrician, or cleaner."
             />
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-[#EFECE4]">
               {data.recentBookings.map((b) => (
-                <div key={b._id} className="py-3 flex items-start justify-between gap-3">
+                <div key={b._id} className="py-3.5 first:pt-1 last:pb-1 flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 truncate">
+                    <p className="text-sm font-semibold text-[#0F1E36] truncate">
                       {b.vendorId?.businessName || 'Service Provider'}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -125,11 +172,20 @@ export function ResidentDashboard() {
           )}
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <section className="surface-card rounded-2xl p-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-slate-900">Recent Society Complaints</h2>
-            <Link to="/resident/complaints" className="text-xs font-medium text-teal-700 hover:underline">
-              View all
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0F1E36]/8 text-[#0F1E36]">
+                <AlertCircle className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <h2 className="text-base font-bold text-[#0F1E36]">Recent Society Complaints</h2>
+            </div>
+            <Link
+              to="/resident/complaints"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] hover:text-[#143326] hover:underline"
+            >
+              <span>View all</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Link>
           </div>
           {data.recentComplaints.length === 0 ? (
@@ -138,11 +194,11 @@ export function ResidentDashboard() {
               description="Need society maintenance? File an issue and AI triage routes it automatically."
             />
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-[#EFECE4]">
               {data.recentComplaints.map((c) => (
-                <div key={c._id} className="py-3 flex items-start justify-between gap-3">
+                <div key={c._id} className="py-3.5 first:pt-1 last:pb-1 flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 truncate">{c.title}</p>
+                    <p className="text-sm font-semibold text-[#0F1E36] truncate">{c.title}</p>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {c.category} · {c.priority} · {formatShortDate(c.createdAt)}
                     </p>
@@ -155,15 +211,16 @@ export function ResidentDashboard() {
         </section>
       </div>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex items-center justify-between mb-4">
+      {/* Top Available Providers */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Top Available Providers</h2>
+            <h2 className="text-lg font-bold text-[#0F1E36]">Top Available Providers</h2>
             <p className="text-xs text-slate-500">Verified community vendors ready for booking today</p>
           </div>
           <Link
             to="/resident/services"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4332] hover:text-[#143326] hover:underline"
           >
             <span>Browse Marketplace</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -177,20 +234,30 @@ export function ResidentDashboard() {
               <Link
                 key={v._id}
                 to={`/resident/vendors/${v._id}`}
-                className="rounded-xl border border-slate-200 p-4 hover:border-slate-400 transition-colors flex flex-col justify-between"
+                className="surface-card surface-card-hover rounded-2xl p-5 flex flex-col justify-between group"
               >
                 <div>
-                  <p className="text-xs font-medium text-teal-700">{catName}</p>
-                  <h3 className="mt-1 text-sm font-semibold text-slate-900">{v.businessName}</h3>
-                  <p className="mt-1.5 text-xs text-slate-600 line-clamp-2">{v.description}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#1B4332]">{catName}</p>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0F1E36] tabular-nums">
+                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" aria-hidden="true" />
+                      {v.averageRating.toFixed(1)}
+                    </span>
+                  </div>
+                  <h3 className="mt-2 text-sm font-bold text-[#0F1E36] group-hover:text-[#1B4332] transition-colors">
+                    {v.businessName}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                    {v.description}
+                  </p>
                 </div>
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-1 font-medium text-slate-800 tabular-nums">
-                    <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" aria-hidden="true" />
-                    {v.averageRating.toFixed(1)}
-                  </span>
-                  <span className="font-mono font-medium text-slate-900 tabular-nums">
+                <div className="mt-4 pt-3 border-t border-[#EFECE4] flex items-center justify-between text-xs">
+                  <span className="font-mono font-bold text-[#0F1E36] tabular-nums">
                     {formatCurrencyPKR(v.basePrice)}
+                  </span>
+                  <span className="font-semibold text-[#1B4332] inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                    <span>Book</span>
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
                   </span>
                 </div>
               </Link>
