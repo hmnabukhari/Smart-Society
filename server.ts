@@ -21,6 +21,7 @@ import {
   tutorRouter,
 } from './backend/routes/communityAnalyticsAiRoutes';
 import { errorHandler, notFoundHandler } from './backend/middleware/errorMiddleware';
+import chatwootRoutes from './backend/routes/chatwootRoutes';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -92,7 +93,14 @@ async function startServer(): Promise<void> {
     })
   );
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(
+    express.json({
+      limit: '4mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
   app.use(cookieParser());
 
   // Health endpoint responds immediately so container startup probes pass
@@ -132,6 +140,7 @@ async function startServer(): Promise<void> {
   app.use('/api/gyms', gymRouter);
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/ai', aiRouter);
+  app.use('/api/chatwoot', chatwootRoutes);
 
   app.use('/api/*', notFoundHandler);
 

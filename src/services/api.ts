@@ -112,7 +112,10 @@ export function getInMemoryToken(): string {
 }
 
 const configuredApiOrigin = import.meta.env.VITE_API_URL
-  ? String(import.meta.env.VITE_API_URL).trim().replace(/\/$/, '')
+  ? String(import.meta.env.VITE_API_URL)
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\/api$/i, '')
   : '';
 
 export const api = axios.create({
@@ -129,6 +132,15 @@ api.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${inMemoryToken}`;
   }
   return config;
+});
+
+api.interceptors.response.use((response) => {
+  if (typeof response.data === 'string' || response.data === null || typeof response.data !== 'object') {
+    throw new Error(
+      'Unable to reach the SmartSociety API (received an HTML or non-JSON response). In preview mode, ensure the backend server is running and VITE_API_URL is configured for your environment.'
+    );
+  }
+  return response;
 });
 
 export function getApiErrorMessage(error: unknown, fallback = 'Something went wrong.'): string {

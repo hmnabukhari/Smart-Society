@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshSession = useCallback(async () => {
     try {
       const res = await api.get('/auth/session');
-      if (res.data?.user) {
+      if (res.data?.user?.role) {
         if (res.data.token) {
           setInMemoryToken(res.data.token);
         }
@@ -82,11 +82,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (email: string, password: string): Promise<AuthUser> => {
     const res = await api.post('/auth/login', { email, password });
-    setInMemoryToken(res.data.token);
-    setUser(res.data.user);
+    const loggedInUser = res.data?.user as AuthUser | undefined;
+    const token = res.data?.token as string | undefined;
+    if (!loggedInUser?.role || !token) {
+      throw new Error(
+        res.data?.message ||
+          'Authentication response did not include a valid user session. Verify the backend API server and VITE_API_URL in preview mode.'
+      );
+    }
+    setInMemoryToken(token);
+    setUser(loggedInUser);
     setResident(res.data.resident || null);
     setSociety(res.data.society || null);
-    return res.data.user;
+    return loggedInUser;
   };
 
   const register = async (payload: {
@@ -97,16 +105,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     unitId: string;
   }): Promise<AuthUser> => {
     const res = await api.post('/auth/register', payload);
-    setInMemoryToken(res.data.token);
-    setUser(res.data.user);
+    const createdUser = res.data?.user as AuthUser | undefined;
+    const token = res.data?.token as string | undefined;
+    if (!createdUser?.role || !token) {
+      throw new Error(
+        res.data?.message ||
+          'Registration response did not include a valid user session. Verify the backend API server and VITE_API_URL in preview mode.'
+      );
+    }
+    setInMemoryToken(token);
+    setUser(createdUser);
     setResident(res.data.resident || null);
     setSociety(res.data.society || null);
-    return res.data.user;
+    return createdUser;
   };
 
   const logout = async (): Promise<void> => {
     try {
       await api.post('/auth/logout');
+    } catch {
+      // Clear local session cleanly even if the server is temporarily unreachable
     } finally {
       setInMemoryToken('');
       setUser(null);

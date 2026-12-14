@@ -51,6 +51,9 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       const user = await login(email.trim(), password);
+      if (!user?.role) {
+        throw new Error('Login succeeded without a user role. Please verify your API configuration.');
+      }
       navigate(getDashboardPathForRole(user.role), { replace: true });
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to sign in. Please verify your credentials.'));

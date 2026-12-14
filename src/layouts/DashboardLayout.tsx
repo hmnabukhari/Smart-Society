@@ -83,8 +83,13 @@ export function DashboardLayout() {
       : 'Resident Portal';
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login');
+    try {
+      await logout();
+    } catch {
+      // Handled safely; local session is cleared
+    } finally {
+      navigate('/login', { replace: true });
+    }
   };
 
   const SidebarContent = (

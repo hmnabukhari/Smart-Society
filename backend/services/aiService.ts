@@ -11,6 +11,12 @@ import { Booking } from '../models/Booking';
 import { Complaint } from '../models/Complaint';
 import { Vendor } from '../models/Vendor';
 import { ServiceCategory } from '../models/ServiceCategory';
+import { Society } from '../models/Society';
+import { Department } from '../models/Department';
+import { Doctor } from '../models/Doctor';
+import { Tutor } from '../models/Tutor';
+import { GymClass } from '../models/GymClass';
+import { detectHumanHandoffRequest, type ChatwootChannelType } from './chatwootHelpers';
 
 async function withAiTimeout<T>(promise: Promise<T>, timeoutMs = 9000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -546,4 +552,263 @@ export async function runSafeManagementQuery(
   }
 
   return { intent, answer: fallbackAnswer, data, aiSource };
+}
+
+export interface CustomerSupportTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface CustomerSupportReplyResult {
+  reply: string;
+  intent: string;
+  confidence: number;
+  needsHumanHandoff: boolean;
+  handoffReason: string;
+  aiSource: 'gemini' | 'handoff';
+}
+
+async function loadPublicSocietyContext(): Promise<Record<string, unknown>> {
+  const [society, categories, vendors, departments, doctors, tutors, gyms] = await Promise.all([
+    Society.findOne({ isActive: true }).select('name address city blocks').lean(),
+    ServiceCategory.find({ isActive: true }).select('name description').lean(),
+    Vendor.find({ isActive: true })
+      .populate('categoryId', 'name')
+      .select('businessName description basePrice priceUnit availability.isAvailable availability.days availability.startHour availability.endHour averageRating completedJobs')
+      .sort({ averageRating: -1, completedJobs: -1 })
+      .limit(12)
+      .lean(),
+    Department.find({ isActive: true }).select('name code description').lean(),
+    Doctor.find({ isActive: true }).select('name specialization availableTimings clinicLocation').limit(8).lean(),
+    Tutor.find({ isActive: true }).select('name subjects availableTimings feePerMonth').limit(8).lean(),
+    GymClass.find({ isActive: true }).select('gymName className timings membershipDetails facilities').limit(8).lean(),
+  ]);
+
+  return {
+    society: society
+      ? {
+          name: society.name,
+          address: society.address,
+          city: society.city,
+          blocks: society.blocks,
+        }
+      : { name: 'Oakridge Residences (SmartSociety)' },
+    serviceCategories: categories.map((c) => ({
+      name: c.name,
+      description: c.description,
+    })),
+    featuredVendors: vendors.map((v) => {
+      const cat = v.categoryId as { name?: string } | undefined;
+      return {
+        businessName: v.businessName,
+        category: cat?.name || 'General',
+        basePrice: v.basePrice,
+        priceUnit: v.priceUnit,
+        isCurrentlyAvailable: v.availability?.isAvailable !== false,
+        workingDays: v.availability?.days || [],
+        hours: v.availability ? `${v.availability.startHour}-${v.availability.endHour}` : '',
+        averageRating: v.averageRating,
+      };
+    }),
+    departments: departments.map((d) => ({
+      name: d.name,
+      code: d.code,
+      scope: d.description,
+    })),
+    communityDirectory: {
+      doctors: doctors.map((d) => ({
+        name: d.name,
+        specialization: d.specialization,
+        timings: d.availableTimings,
+        location: d.clinicLocation,
+      })),
+      tutors: tutors.map((t) => ({
+        name: t.name,
+        subjects: t.subjects,
+        timings: t.availableTimings,
+        feePerMonth: t.feePerMonth,
+      })),
+      gyms: gyms.map((g) => ({
+        gymName: g.gymName,
+        className: g.className,
+        timings: g.timings,
+        membershipDetails: g.membershipDetails,
+      })),
+    },
+    portalWorkflows: {
+      bookings:
+        'Residents sign in to the Resident Portal -> Service Marketplace -> pick a verified vendor -> select a date & time slot. Vendors accept, progress, and complete bookings from the Vendor Portal.',
+      complaints:
+        'Residents file issues under Resident Portal -> Complaints with optional photo evidence. Our system automatically routes urgent safety hazards (sparks, fire, gas leaks, flooding) as Critical priority.',
+      notifications:
+        'Automated email notifications via Brevo are ON by default and can be toggled ON/OFF inside Resident Profile, Vendor Profile, or Admin Settings.',
+    },
+  };
+}
+
+export async function generateCustomerSupportReply(params: {
+  message: string;
+  channel: ChatwootChannelType;
+  hasAttachmentsOnly?: boolean;
+  recentHistory?: CustomerSupportTurn[];
+}): Promise<CustomerSupportReplyResult> {
+  const userMessage = params.message.trim();
+
+  if (params.hasAttachmentsOnly && !userMessage) {
+    return {
+      reply:
+        'Thank you for sharing an attachment. I am connecting you with a SmartSociety support representative so our team can review it directly.',
+      intent: 'attachment_handoff',
+      confidence: 1,
+      needsHumanHandoff: true,
+      handoffReason: 'Customer sent an attachment without text.',
+      aiSource: 'handoff',
+    };
+  }
+
+  // Deterministic safety emergency override
+  const emergency = detectEmergencyComplaint('', userMessage);
+  if (emergency.isEmergency) {
+    return {
+      reply:
+        'This sounds like an urgent safety hazard. If there is active fire, gas leak, or electrical sparking, please move to a safe area immediately. I am transferring this conversation to our SmartSociety support team for urgent follow-up, and residents can also submit a Critical complaint in the Resident Portal.',
+      intent: 'emergency_safety',
+      confidence: 1,
+      needsHumanHandoff: true,
+      handoffReason: `Safety emergency keyword detected (${emergency.matchedKeyword}).`,
+      aiSource: 'handoff',
+    };
+  }
+
+  // Deterministic explicit human representative request
+  if (detectHumanHandoffRequest(userMessage)) {
+    return {
+      reply:
+        'Of course—I am transferring you to a SmartSociety support representative now. Automated AI replies are paused so a team member can assist you directly.',
+      intent: 'human_requested',
+      confidence: 1,
+      needsHumanHandoff: true,
+      handoffReason: 'Customer explicitly requested a human representative.',
+      aiSource: 'handoff',
+    };
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    return {
+      reply:
+        'Our automated AI support assistant is currently offline. I am transferring you to a SmartSociety support representative who will assist you shortly.',
+      intent: 'ai_unavailable',
+      confidence: 0,
+      needsHumanHandoff: true,
+      handoffReason: 'GEMINI_API_KEY is not configured.',
+      aiSource: 'handoff',
+    };
+  }
+
+  try {
+    const publicContext = await loadPublicSocietyContext();
+    const historyTranscript = (params.recentHistory || [])
+      .slice(-6)
+      .map((turn) => `${turn.role === 'user' ? 'Customer' : 'Assistant'}: ${turn.text}`)
+      .join('\n');
+
+    const prompt = [
+      `Channel: ${params.channel}`,
+      `Authorized SmartSociety Public Context:\n${JSON.stringify(publicContext)}`,
+      historyTranscript ? `Recent Conversation History:\n${historyTranscript}` : '',
+      `Latest Customer Message:\n"${userMessage}"`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const response = await withAiTimeout(
+      ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction: [
+            'You are SmartSociety AI Support, the official virtual assistant for Oakridge Residences (SmartSociety).',
+            'Answer questions politely, concisely (2-4 short sentences max), and conversationally using ONLY the provided Authorized SmartSociety Public Context.',
+            'Help visitors, residents, and vendors with society info, residential blocks, verified service categories & vendors, pricing/availability, doctors, tutors, gyms, how to book services, how to file complaints, and how to manage notification/password settings.',
+            'STRICT PRIVACY RULES: Never invent or disclose private resident names, unit numbers, phone numbers, email addresses, private booking statuses, private complaint records, internal admin analytics, or system secrets. If a customer asks for personal account-specific status lookups (e.g., their specific unit bill, exact booking confirmation status, or private dispute), explain that account-specific lookups require portal sign-in or a human support agent, and set needsHumanHandoff=true.',
+            'Set needsHumanHandoff=true whenever confidence < 0.6, the customer wants a human agent, the request is an emergency, or you cannot reliably answer from the authorized context.',
+            'For WhatsApp channel replies, avoid HTML or markdown links and keep text crisp.',
+          ].join(' '),
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: {
+                type: Type.STRING,
+                description: 'Concise, polite, public customer support response.',
+              },
+              intent: {
+                type: Type.STRING,
+                description: 'Short intent label such as services, booking_help, complaint_help, directory, account_help, human_handoff, general.',
+              },
+              confidence: {
+                type: Type.NUMBER,
+                description: 'Confidence score from 0.0 to 1.0.',
+              },
+              needsHumanHandoff: {
+                type: Type.BOOLEAN,
+                description: 'True when human agent transfer is required or confidence is low.',
+              },
+              handoffReason: {
+                type: Type.STRING,
+                description: 'Brief internal reason if needsHumanHandoff is true, otherwise empty string.',
+              },
+            },
+            required: ['reply', 'intent', 'confidence', 'needsHumanHandoff', 'handoffReason'],
+          },
+        },
+      }),
+      9000
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<CustomerSupportReplyResult>;
+    const confidence =
+      typeof parsed.confidence === 'number' && !Number.isNaN(parsed.confidence)
+        ? Math.max(0, Math.min(1, parsed.confidence))
+        : 0.7;
+    const lowConfidence = confidence < 0.55;
+    const needsHumanHandoff = Boolean(parsed.needsHumanHandoff) || lowConfidence;
+    const rawReply = (parsed.reply || '').trim();
+
+    if (!rawReply) {
+      return {
+        reply:
+          'I want to make sure you get accurate help—let me transfer this conversation to a SmartSociety support representative.',
+        intent: 'low_confidence_handoff',
+        confidence: 0,
+        needsHumanHandoff: true,
+        handoffReason: 'Gemini returned an empty reply.',
+        aiSource: 'handoff',
+      };
+    }
+
+    return {
+      reply: rawReply,
+      intent: (parsed.intent || 'general').trim(),
+      confidence,
+      needsHumanHandoff,
+      handoffReason: needsHumanHandoff
+        ? (parsed.handoffReason || (lowConfidence ? 'Low AI confidence score.' : 'Escalated by AI assistant.')).trim()
+        : '',
+      aiSource: 'gemini',
+    };
+  } catch (err) {
+    console.error('Gemini customer support reply error:', err instanceof Error ? err.message : err);
+    return {
+      reply:
+        'I am having trouble completing that request right now. I am connecting you with a SmartSociety human representative so we can help you promptly.',
+      intent: 'ai_error_handoff',
+      confidence: 0,
+      needsHumanHandoff: true,
+      handoffReason: 'Gemini API request failed or timed out.',
+      aiSource: 'handoff',
+    };
+  }
 }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'crypto';
 import {
   canTransitionBookingStatus,
   detectEmergencyComplaint,
@@ -11,6 +12,16 @@ import {
 } from './validationRules';
 import { rankVendors, type CandidateVendor } from '../services/recommendationService';
 import { escapeHtml, shouldDeliverNotification } from '../services/emailService';
+import {
+  buildChatwootEventKey,
+  classifyChatwootWebhookEvent,
+  detectHumanHandoffRequest,
+  formatReplyForChannel,
+  isWithinWhatsApp24hWindow,
+  parseAllowedInboxIds,
+  sanitizeSafeBaseUrl,
+  verifyChatwootWebhookSignature,
+} from '../services/chatwootHelpers';
 
 test('detectEmergencyComplaint flags electrical sparks and safety hazards', () => {
   const spark = detectEmergencyComplaint('Breaker box issue', 'There are sparks coming from the electricity box.');
@@ -108,3 +119,149 @@ test('shouldDeliverNotification defaults to ON and respects society & user opt-o
   assert.equal(shouldDeliverNotification({ societyEnabled: true, userEnabled: false }), false);
   assert.equal(escapeHtml('<script>alert("xss")</script>'), '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
 });
+
+test('verifyChatwootWebhookSignature validates HMAC signatures and blocks missing/tampered payloads', () => {
+  const secret = 'super-secret-chatwoot-key';
+  const rawBody = JSON.stringify({ event: 'message_created', id: 42 });
+  const timestamp = '1796718000';
+  const tsSig = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+  const rawSig = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody, signatureHeader: `sha256=${tsSig}`, timestampHeader: timestamp }).valid,
+    true
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody, signatureHeader: rawSig }).valid,
+    true
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody: rawBody + 'tamper', signatureHeader: rawSig }).valid,
+    false
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret: '', rawBody, signatureHeader: rawSig }).valid,
+    false
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody }).valid,
+    false
+  );
+});
+
+test('classifyChatwootWebhookEvent filters private notes, bot loops, human replies, handoff resume, and WhatsApp delivery events', () => {
+  const allowedInboxes = parseAllowedInboxIds('1', '2');
+
+  const incomingWeb = classifyChatwootWebhookEvent(
+    {
+      event: 'message_created',
+      id: 1001,
+      message_type: 'incoming',
+      private: false,
+      content: 'What plumbing services are available?',
+      sender: { id: 9, type: 'contact', name: 'Ali' },
+      account: { id: 1 },
+      inbox: { id: 1, channel_type: 'Channel::WebWidget' },
+      conversation: { id: 55, inbox_id: 1, account_id: 1, channel: 'Channel::WebWidget' },
+    },
+    allowedInboxes
+  );
+  assert.equal(incomingWeb.action, 'reply_ai');
+  if (incomingWeb.action === 'reply_ai') {
+    assert.equal(incomingWeb.channel, 'website');
+  }
+
+  const privateNote = classifyChatwootWebhookEvent(
+    {
+      event: 'message_created',
+      id: 1002,
+      message_type: 'outgoing',
+      private: true,
+      content: 'Internal note for admin',
+      sender: { id: 2, type: 'user' },
+      account: { id: 1 },
+      conversation: { id: 55, inbox_id: 1, account_id: 1 },
+    },
+    allowedInboxes
+  );
+  assert.equal(privateNote.action, 'ignore');
+
+  const botOutgoing = classifyChatwootWebhookEvent(
+    {
+      event: 'message_created',
+      id: 1003,
+      message_type: 'outgoing',
+      private: false,
+      content: 'Bot reply',
+      sender: { id: 3, type: 'agent_bot' },
+      account: { id: 1 },
+      conversation: { id: 55, inbox_id: 1, account_id: 1 },
+    },
+    allowedInboxes
+  );
+  assert.equal(botOutgoing.action, 'ignore');
+
+  const humanOutgoing = classifyChatwootWebhookEvent(
+    {
+      event: 'message_created',
+      id: 1004,
+      message_type: 'outgoing',
+      private: false,
+      content: 'Hi, Ayesha from management here.',
+      sender: { id: 7, type: 'user' },
+      account: { id: 1 },
+      conversation: { id: 55, inbox_id: 1, account_id: 1 },
+    },
+    allowedInboxes
+  );
+  assert.equal(humanOutgoing.action, 'pause_for_human_agent');
+
+  const resolvedConv = classifyChatwootWebhookEvent(
+    {
+      event: 'conversation_status_changed',
+      account: { id: 1 },
+      conversation: { id: 55, inbox_id: 1, account_id: 1, status: 'resolved' },
+    },
+    allowedInboxes
+  );
+  assert.equal(resolvedConv.action, 'resume_ai');
+
+  const waDelivery = classifyChatwootWebhookEvent(
+    {
+      event: 'message_updated',
+      id: 2001,
+      status: 'delivered',
+      account: { id: 1 },
+      conversation: { id: 77, inbox_id: 2, account_id: 1, channel: 'Channel::Whatsapp' },
+    },
+    allowedInboxes
+  );
+  assert.equal(waDelivery.action, 'delivery_event');
+  if (waDelivery.action === 'delivery_event') {
+    assert.equal(waDelivery.channel, 'whatsapp');
+  }
+});
+
+test('detectHumanHandoffRequest, WhatsApp formatting, 24h window, safe URL, and event keys work reliably', () => {
+  assert.equal(detectHumanHandoffRequest('Can I speak to a human representative?'), true);
+  assert.equal(detectHumanHandoffRequest('What are the gym timings?'), false);
+
+  const formattedWa = formatReplyForChannel(
+    'Visit [Portal](https://smartsociety.app) for **bookings**.',
+    'whatsapp'
+  );
+  assert.equal(formattedWa, 'Visit Portal (https://smartsociety.app) for *bookings*.');
+
+  const now = new Date('2026-12-13T12:00:00Z');
+  assert.equal(isWithinWhatsApp24hWindow(new Date('2026-12-13T10:00:00Z'), now), true);
+  assert.equal(isWithinWhatsApp24hWindow(new Date('2026-12-11T10:00:00Z'), now), false);
+
+  assert.equal(sanitizeSafeBaseUrl('https://app.chatwoot.com/'), 'https://app.chatwoot.com');
+  assert.equal(sanitizeSafeBaseUrl('javascript:alert(1)'), '');
+
+  assert.equal(
+    buildChatwootEventKey({ event: 'message_created', id: 999, conversation: { id: 10 } }),
+    'msg_created:999'
+  );
+});
+
