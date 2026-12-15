@@ -78,6 +78,7 @@ async function startServer(): Promise<void> {
     Boolean(process.env.WEBSITE_SITE_NAME) ||
     isBundledServer;
 
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
   const allowedOrigins = new Set<string>([

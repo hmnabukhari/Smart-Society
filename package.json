@@ -14,7 +14,8 @@
     "start": "node server.cjs",
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('node:fs');for(const p of['dist','dist-server','server.js'])fs.rmSync(p,{recursive:true,force:true});\"",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test backend/utils/validationRules.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -1,8 +1,8 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
 
 // server.cjs is strictly the production launcher; override any inherited dev NODE_ENV.
 process.env.NODE_ENV = 'production';
