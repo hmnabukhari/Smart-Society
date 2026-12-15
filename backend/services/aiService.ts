@@ -566,6 +566,7 @@ export interface CustomerSupportReplyResult {
   needsHumanHandoff: boolean;
   handoffReason: string;
   aiSource: 'gemini' | 'handoff';
+  aiError?: string;
 }
 
 async function loadPublicSocietyContext(): Promise<Record<string, unknown>> {
@@ -703,6 +704,7 @@ export async function generateCustomerSupportReply(params: {
       needsHumanHandoff: true,
       handoffReason: 'GEMINI_API_KEY is not configured.',
       aiSource: 'handoff',
+      aiError: 'GEMINI_API_KEY is not configured on the server.',
     };
   }
 
@@ -722,51 +724,65 @@ export async function generateCustomerSupportReply(params: {
       .filter(Boolean)
       .join('\n\n');
 
-    const response = await withAiTimeout(
-      ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: [
-            'You are SmartSociety AI Support, the official virtual assistant for Oakridge Residences (SmartSociety).',
-            'Answer questions politely, concisely (2-4 short sentences max), and conversationally using ONLY the provided Authorized SmartSociety Public Context.',
-            'Help visitors, residents, and vendors with society info, residential blocks, verified service categories & vendors, pricing/availability, doctors, tutors, gyms, how to book services, how to file complaints, and how to manage notification/password settings.',
-            'STRICT PRIVACY RULES: Never invent or disclose private resident names, unit numbers, phone numbers, email addresses, private booking statuses, private complaint records, internal admin analytics, or system secrets. If a customer asks for personal account-specific status lookups (e.g., their specific unit bill, exact booking confirmation status, or private dispute), explain that account-specific lookups require portal sign-in or a human support agent, and set needsHumanHandoff=true.',
-            'Set needsHumanHandoff=true whenever confidence < 0.6, the customer wants a human agent, the request is an emergency, or you cannot reliably answer from the authorized context.',
-            'For WhatsApp channel replies, avoid HTML or markdown links and keep text crisp.',
-          ].join(' '),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description: 'Concise, polite, public customer support response.',
+    const runGeminiCall = () =>
+      withAiTimeout(
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction: [
+              'You are SmartSociety AI Support, the official virtual assistant for Oakridge Residences (SmartSociety).',
+              'Answer questions politely, concisely (2-4 short sentences max), and conversationally using ONLY the provided Authorized SmartSociety Public Context.',
+              'Help visitors, residents, and vendors with society info, residential blocks, verified service categories & vendors, pricing/availability, doctors, tutors, gyms, how to book services, how to file complaints, and how to manage notification/password settings.',
+              'STRICT PRIVACY RULES: Never invent or disclose private resident names, unit numbers, phone numbers, email addresses, private booking statuses, private complaint records, internal admin analytics, or system secrets. If a customer asks for personal account-specific status lookups (e.g., their specific unit bill, exact booking confirmation status, or private dispute), explain that account-specific lookups require portal sign-in or a human support agent, and set needsHumanHandoff=true.',
+              'Set needsHumanHandoff=true whenever confidence < 0.6, the customer wants a human agent, the request is an emergency, or you cannot reliably answer from the authorized context.',
+              'For WhatsApp channel replies, avoid HTML or markdown links and keep text crisp.',
+            ].join(' '),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                reply: {
+                  type: Type.STRING,
+                  description: 'Concise, polite, public customer support response.',
+                },
+                intent: {
+                  type: Type.STRING,
+                  description: 'Short intent label such as services, booking_help, complaint_help, directory, account_help, human_handoff, general.',
+                },
+                confidence: {
+                  type: Type.NUMBER,
+                  description: 'Confidence score from 0.0 to 1.0.',
+                },
+                needsHumanHandoff: {
+                  type: Type.BOOLEAN,
+                  description: 'True when human agent transfer is required or confidence is low.',
+                },
+                handoffReason: {
+                  type: Type.STRING,
+                  description: 'Brief internal reason if needsHumanHandoff is true, otherwise empty string.',
+                },
               },
-              intent: {
-                type: Type.STRING,
-                description: 'Short intent label such as services, booking_help, complaint_help, directory, account_help, human_handoff, general.',
-              },
-              confidence: {
-                type: Type.NUMBER,
-                description: 'Confidence score from 0.0 to 1.0.',
-              },
-              needsHumanHandoff: {
-                type: Type.BOOLEAN,
-                description: 'True when human agent transfer is required or confidence is low.',
-              },
-              handoffReason: {
-                type: Type.STRING,
-                description: 'Brief internal reason if needsHumanHandoff is true, otherwise empty string.',
-              },
+              required: ['reply', 'intent', 'confidence', 'needsHumanHandoff', 'handoffReason'],
             },
-            required: ['reply', 'intent', 'confidence', 'needsHumanHandoff', 'handoffReason'],
           },
-        },
-      }),
-      9000
-    );
+        }),
+        25000
+      );
+
+    let response;
+    try {
+      response = await runGeminiCall();
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429')) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        response = await runGeminiCall();
+      } else {
+        throw firstErr;
+      }
+    }
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<CustomerSupportReplyResult>;
     const confidence =
@@ -800,7 +816,14 @@ export async function generateCustomerSupportReply(params: {
       aiSource: 'gemini',
     };
   } catch (err) {
-    console.error('Gemini customer support reply error:', err instanceof Error ? err.message : err);
+    const rawErr = err instanceof Error ? err.message : 'Gemini API request failed';
+    console.error('Gemini customer support reply error:', rawErr);
+    const friendlyErr =
+      rawErr.includes('503') || rawErr.includes('UNAVAILABLE')
+        ? 'The AI service is momentarily busy due to high demand. Please retry in a moment.'
+        : rawErr.includes('timed out')
+        ? 'The AI request timed out. Please retry in a moment.'
+        : 'AI assistant request failed.';
     return {
       reply:
         'I am having trouble completing that request right now. I am connecting you with a SmartSociety human representative so we can help you promptly.',
@@ -809,6 +832,7 @@ export async function generateCustomerSupportReply(params: {
       needsHumanHandoff: true,
       handoffReason: 'Gemini API request failed or timed out.',
       aiSource: 'handoff',
+      aiError: friendlyErr,
     };
   }
 }

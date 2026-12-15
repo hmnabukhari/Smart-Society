@@ -50,9 +50,33 @@ function initDatabase(): Promise<void> {
   return readyPromise;
 }
 
+function resolveDistDir(): string | null {
+  const candidates = [
+    path.resolve(__dirname, 'dist'),
+    path.resolve(__dirname, '..', 'dist'),
+    path.resolve(process.cwd(), 'dist'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, 'index.html'))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 async function startServer(): Promise<void> {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const rawPort = process.env.PORT?.trim();
+  const numericPort = rawPort && /^\d+$/.test(rawPort) ? Number(rawPort) : null;
+  const listenTarget: string | number = numericPort ?? (rawPort || 3000);
+  const isBundledServer =
+    __filename.endsWith(`${path.sep}dist-server${path.sep}server.mjs`) ||
+    __filename.endsWith('/dist-server/server.mjs');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.argv.includes('--prod') ||
+    Boolean(process.env.WEBSITE_SITE_NAME) ||
+    isBundledServer;
 
   app.set('trust proxy', 1);
 
@@ -71,25 +95,41 @@ async function startServer(): Promise<void> {
   }
 
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin) {
-          callback(null, true);
-          return;
-        }
-        const normalized = origin.replace(/\/$/, '');
-        if (
-          allowedOrigins.has(normalized) ||
-          normalized.endsWith('.run.app') ||
-          normalized.endsWith('.vercel.app') ||
-          normalized.endsWith('.netlify.app')
-        ) {
-          callback(null, true);
-        } else {
-          callback(new Error('Not allowed by CORS'));
-        }
-      },
-      credentials: true,
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      if (!origin) {
+        callback(null, { origin: true, credentials: true });
+        return;
+      }
+
+      const normalized = origin.replace(/\/$/, '');
+      const requestHost = (req.get('x-forwarded-host') || req.get('host') || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      let isSameOrigin = false;
+      try {
+        const parsedOrigin = new URL(normalized);
+        isSameOrigin = Boolean(requestHost && parsedOrigin.host.toLowerCase() === requestHost);
+      } catch {
+        isSameOrigin = false;
+      }
+
+      const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized);
+
+      if (
+        isSameOrigin ||
+        isLocalhost ||
+        allowedOrigins.has(normalized) ||
+        normalized.endsWith('.azurewebsites.net') ||
+        normalized.endsWith('.run.app') ||
+        normalized.endsWith('.vercel.app') ||
+        normalized.endsWith('.netlify.app')
+      ) {
+        callback(null, { origin: true, credentials: true });
+      } else {
+        callback(null, { origin: false });
+      }
     })
   );
 
@@ -147,7 +187,7 @@ async function startServer(): Promise<void> {
   let viteServer: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
   let viteInitPromise: Promise<express.RequestHandler> | null = null;
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (!isProduction) {
     const getViteMiddlewares = (): Promise<express.RequestHandler> => {
       if (viteServer) {
         return Promise.resolve(viteServer.middlewares);
@@ -184,29 +224,56 @@ async function startServer(): Promise<void> {
       });
     });
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    const indexFile = path.join(distPath, 'index.html');
-    if (fs.existsSync(indexFile)) {
-      app.use(express.static(distPath));
+    const distPath = resolveDistDir();
+    if (distPath) {
+      const indexFile = path.join(distPath, 'index.html');
+      app.use(
+        '/assets',
+        express.static(path.join(distPath, 'assets'), {
+          maxAge: '1y',
+          immutable: true,
+          fallthrough: false,
+        })
+      );
+      app.use(
+        express.static(distPath, {
+          index: false,
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(indexFile);
       });
     } else {
-      app.get('/', (_req, res) => {
-        res.json({ status: 'ok', service: 'SmartSociety Backend API' });
+      console.error('Production frontend build missing: dist/index.html was not found.');
+      app.get('*', (_req, res) => {
+        res.status(503).json({
+          status: 'error',
+          service: 'SmartSociety Production Server',
+          message: 'Frontend build (dist/index.html) not found. Run "npm run build" before starting.',
+        });
       });
     }
   }
 
   app.use(errorHandler);
 
-  // Bind port immediately so dev & Cloud Run startup probes succeed without waiting on Vite/DB setup
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SmartSociety server running on http://localhost:${PORT}`);
+  // Bind port or Windows iisnode named pipe immediately so startup probes pass
+  const onListening = () => {
+    const listenLabel =
+      typeof listenTarget === 'number' ? `http://localhost:${listenTarget}` : listenTarget;
+    console.log(
+      `SmartSociety server running on ${listenLabel} (mode=${isProduction ? 'production' : 'development'})`
+    );
     void initDatabase().catch(() => {
       // Logged inside initDatabase; incoming API requests will retry
     });
-  });
+  };
+
+  const server =
+    typeof listenTarget === 'number'
+      ? app.listen(listenTarget, '0.0.0.0', onListening)
+      : app.listen(listenTarget, onListening);
 
   const shutdown = async () => {
     server.close(async () => {

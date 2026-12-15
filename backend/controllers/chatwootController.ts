@@ -48,6 +48,68 @@ export async function getWidgetConfig(req: Request, res: Response): Promise<void
   });
 }
 
+export async function handleWebsiteAssistantMessage(req: Request, res: Response): Promise<void> {
+  if (mongoose.connection.readyState !== 1) {
+    res.status(503).json({
+      success: false,
+      message: 'Database is initializing. Please try again in a moment.',
+    });
+    return;
+  }
+
+  const message = String(req.body?.message || '').trim();
+  if (!message) {
+    res.status(400).json({
+      success: false,
+      message: 'Please enter a message.',
+    });
+    return;
+  }
+
+  const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+  const recentHistory = rawHistory
+    .slice(-8)
+    .filter(
+      (item: unknown): item is { role: 'user' | 'assistant'; text: string } =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            ((item as { role?: string }).role === 'user' ||
+              (item as { role?: string }).role === 'assistant') &&
+            typeof (item as { text?: unknown }).text === 'string'
+        )
+    )
+    .map((item: { role: 'user' | 'assistant'; text: string }) => ({
+      role: item.role,
+      text: item.text.trim().slice(0, 1000),
+    }))
+    .filter((item: { role: 'user' | 'assistant'; text: string }) => Boolean(item.text));
+
+  const aiResult = await generateCustomerSupportReply({
+    message,
+    channel: 'website',
+    recentHistory,
+  });
+
+  if (aiResult.aiError) {
+    res.status(502).json({
+      success: false,
+      message: aiResult.aiError,
+    });
+    return;
+  }
+
+  res.json({
+    success: true,
+    data: {
+      reply: aiResult.reply,
+      intent: aiResult.intent,
+      needsHumanHandoff: aiResult.needsHumanHandoff,
+      handoffReason: aiResult.handoffReason,
+    },
+  });
+}
+
 function isDuplicateKeyError(err: unknown): boolean {
   return Boolean(
     err &&
