@@ -22,6 +22,12 @@ import {
   sanitizeSafeBaseUrl,
   verifyChatwootWebhookSignature,
 } from '../services/chatwootHelpers';
+import {
+  createChatwootWebhookHandler,
+  type RawBodyRequest,
+  type WebhookLogRecord,
+} from '../controllers/chatwootController';
+import type { Response } from 'express';
 
 test('detectEmergencyComplaint flags electrical sparks and safety hazards', () => {
   const spark = detectEmergencyComplaint('Breaker box issue', 'There are sparks coming from the electricity box.');
@@ -263,5 +269,274 @@ test('detectHumanHandoffRequest, WhatsApp formatting, 24h window, safe URL, and 
     buildChatwootEventKey({ event: 'message_created', id: 999, conversation: { id: 10 } }),
     'msg_created:999'
   );
+});
+
+test('verifyChatwootWebhookSignature supports query secret/token and rejects invalid or missing secrets', () => {
+  const secret = 'agent-bot-webhook-secret';
+  const rawBody = JSON.stringify({ event: 'message_created', id: 77 });
+
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody, querySecret: secret }).valid,
+    true
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody, queryToken: secret }).valid,
+    true
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody, querySecret: 'wrong-secret' }).valid,
+    false
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret, rawBody, queryToken: 'wrong-token' }).valid,
+    false
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({ secret: '', rawBody, querySecret: secret }).valid,
+    false
+  );
+});
+
+function createMockWebhookReqRes(opts: {
+  body?: Record<string, unknown>;
+  headers?: Record<string, string>;
+  query?: Record<string, unknown>;
+}) {
+  const headersLower = Object.fromEntries(
+    Object.entries(opts.headers || {}).map(([k, v]) => [k.toLowerCase(), v])
+  );
+  const req = {
+    body: opts.body || {},
+    rawBody: Buffer.from(JSON.stringify(opts.body || {}), 'utf8'),
+    query: opts.query || {},
+    get(name: string) {
+      return headersLower[name.toLowerCase()];
+    },
+  } as unknown as RawBodyRequest;
+
+  let statusCode = 200;
+  let jsonBody: unknown = null;
+  const res = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(payload: unknown) {
+      jsonBody = payload;
+      return this;
+    },
+  } as unknown as Response;
+
+  return {
+    req,
+    res,
+    getStatus: () => statusCode,
+    getBody: () => jsonBody as Record<string, unknown>,
+  };
+}
+
+test('handleChatwootWebhook enforces query-token/HMAC auth, account/inbox validation, deduplication, and async AI replies', async () => {
+  const secret = 'chatwoot-cloud-bot-secret';
+  const basePayload = {
+    event: 'message_created',
+    id: 5001,
+    message_type: 'incoming',
+    private: false,
+    content: 'What plumbing vendors are available today?',
+    sender: { id: 12, type: 'contact', name: 'Resident Ali' },
+    account: { id: 10 },
+    inbox: { id: 3, channel_type: 'Channel::WebWidget' },
+    conversation: { id: 88, inbox_id: 3, account_id: 10, channel: 'Channel::WebWidget' },
+  };
+
+  const baseConfig = () => ({
+    baseUrl: 'https://app.chatwoot.com',
+    accountId: 10,
+    websiteToken: 'web-token',
+    agentBotToken: 'bot-token',
+    webhookSecret: secret,
+    allowedInboxIds: [3],
+    supportTeamId: 4,
+    identitySecret: '',
+  });
+
+  // 1. Missing server secret -> 401
+  {
+    const handler = createChatwootWebhookHandler({
+      isDbConnected: () => true,
+      getConfig: () => ({ ...baseConfig(), webhookSecret: '' }),
+    });
+    const ctx = createMockWebhookReqRes({ body: basePayload, query: { secret } });
+    await handler(ctx.req, ctx.res);
+    assert.equal(ctx.getStatus(), 401);
+  }
+
+  // 2. Invalid query token -> 401
+  {
+    const handler = createChatwootWebhookHandler({
+      isDbConnected: () => true,
+      getConfig: baseConfig,
+    });
+    const ctx = createMockWebhookReqRes({ body: basePayload, query: { token: 'bad-token' } });
+    await handler(ctx.req, ctx.res);
+    assert.equal(ctx.getStatus(), 401);
+  }
+
+  // 3. Account or inbox mismatch -> ignored (200) without touching DB or AI
+  {
+    let dbCreated = false;
+    const handler = createChatwootWebhookHandler({
+      isDbConnected: () => true,
+      getConfig: baseConfig,
+      createWebhookEvent: async () => {
+        dbCreated = true;
+        return { status: 'processing', save: async () => {} };
+      },
+    });
+    const wrongAccountCtx = createMockWebhookReqRes({
+      body: { ...basePayload, account: { id: 99 }, conversation: { ...basePayload.conversation, account_id: 99 } },
+      query: { secret },
+    });
+    await handler(wrongAccountCtx.req, wrongAccountCtx.res);
+    assert.equal(wrongAccountCtx.getStatus(), 200);
+    assert.equal(wrongAccountCtx.getBody().ignored, true);
+    assert.equal(dbCreated, false);
+  }
+
+  // 4. Duplicate event -> 200 duplicate:true and no AI call
+  {
+    let aiCalled = false;
+    const handler = createChatwootWebhookHandler({
+      isDbConnected: () => true,
+      getConfig: baseConfig,
+      createWebhookEvent: async () => {
+        const dupErr = Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
+        throw dupErr;
+      },
+      generateReply: async () => {
+        aiCalled = true;
+        return {
+          reply: 'unused',
+          intent: 'general',
+          confidence: 1,
+          needsHumanHandoff: false,
+          handoffReason: '',
+          aiSource: 'gemini',
+        };
+      },
+    });
+    const ctx = createMockWebhookReqRes({ body: basePayload, query: { token: secret } });
+    await handler(ctx.req, ctx.res);
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(ctx.getBody().duplicate, true);
+    assert.equal(aiCalled, false);
+  }
+
+  // 5. Async processing: returns HTTP 200 immediately before deferred AI resolves, then delivers reply
+  {
+    let releaseAi!: () => void;
+    const aiGate = new Promise<void>((resolve) => {
+      releaseAi = resolve;
+    });
+    let aiStarted = false;
+    let sentMessage = '';
+    let upsertedState: Record<string, unknown> | null = null;
+    let bgTask: Promise<void> | undefined;
+    const webhookLog: WebhookLogRecord = {
+      status: 'processing',
+      reason: '',
+      save: async () => webhookLog,
+    };
+
+    const handler = createChatwootWebhookHandler({
+      isDbConnected: () => true,
+      getConfig: baseConfig,
+      createWebhookEvent: async () => webhookLog,
+      findConversationState: async () => null,
+      upsertConversationState: async (_id, fields) => {
+        upsertedState = fields;
+        return fields;
+      },
+      generateReply: async () => {
+        aiStarted = true;
+        await aiGate;
+        return {
+          reply: 'Plumbing vendors are available from 08:00-18:00.',
+          intent: 'services',
+          confidence: 0.95,
+          needsHumanHandoff: false,
+          handoffReason: '',
+          aiSource: 'gemini',
+        };
+      },
+      sendPublicMessage: async (params) => {
+        sentMessage = params.content;
+        return { ok: true, messageId: 8801 };
+      },
+      onBackgroundTask: (p) => {
+        bgTask = p;
+      },
+    });
+
+    const ctx = createMockWebhookReqRes({ body: basePayload, query: { secret } });
+    await handler(ctx.req, ctx.res);
+
+    // HTTP 200 must return immediately without waiting for AI
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(ctx.getBody().accepted, true);
+    assert.equal(sentMessage, '');
+    assert.equal(aiStarted, false);
+    assert.ok(bgTask);
+
+    releaseAi();
+    await bgTask;
+
+    assert.equal(aiStarted, true);
+    assert.equal(sentMessage, 'Plumbing vendors are available from 08:00-18:00.');
+    assert.equal(webhookLog.status, 'processed');
+    assert.ok(upsertedState);
+  }
+
+  // 6. Existing HMAC header still works and async failures preserve failed webhookLog record
+  {
+    const timestamp = '1796718000';
+    const rawBody = JSON.stringify(basePayload);
+    const sig = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+    let bgTask: Promise<void> | undefined;
+    const webhookLog: WebhookLogRecord = {
+      status: 'processing',
+      reason: '',
+      save: async () => webhookLog,
+    };
+
+    const handler = createChatwootWebhookHandler({
+      isDbConnected: () => true,
+      getConfig: baseConfig,
+      createWebhookEvent: async () => webhookLog,
+      findConversationState: async () => null,
+      generateReply: async () => {
+        throw new Error('Simulated async failure');
+      },
+      onBackgroundTask: (p) => {
+        bgTask = p;
+      },
+    });
+
+    const ctx = createMockWebhookReqRes({
+      body: basePayload,
+      headers: {
+        'x-chatwoot-signature': `sha256=${sig}`,
+        'x-chatwoot-timestamp': timestamp,
+      },
+    });
+    await handler(ctx.req, ctx.res);
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(ctx.getBody().accepted, true);
+    assert.ok(bgTask);
+    await bgTask;
+
+    assert.equal(webhookLog.status, 'failed');
+    assert.match(String(webhookLog.reason), /Simulated async failure/);
+  }
 });
 

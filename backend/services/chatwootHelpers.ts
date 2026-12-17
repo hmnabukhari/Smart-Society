@@ -135,6 +135,8 @@ export function verifyChatwootWebhookSignature(params: {
   signatureHeader?: string | undefined;
   timestampHeader?: string | undefined;
   directSecretHeader?: string | undefined;
+  querySecret?: string | undefined;
+  queryToken?: string | undefined;
 }): { valid: boolean; reason?: string } {
   const secret = params.secret?.trim() || '';
   if (!secret) {
@@ -173,7 +175,22 @@ export function verifyChatwootWebhookSignature(params: {
     return { valid: false, reason: 'Invalid webhook secret header.' };
   }
 
-  return { valid: false, reason: 'Missing webhook signature header.' };
+  const candidateQuerySecret =
+    typeof params.querySecret === 'string' && params.querySecret.length > 0
+      ? params.querySecret
+      : typeof params.queryToken === 'string' && params.queryToken.length > 0
+      ? params.queryToken
+      : undefined;
+
+  if (candidateQuerySecret !== undefined) {
+    const cleanedQuery = candidateQuerySecret.trim();
+    if (cleanedQuery && timingSafeHexOrStringEqual(cleanedQuery, secret)) {
+      return { valid: true };
+    }
+    return { valid: false, reason: 'Invalid webhook secret token.' };
+  }
+
+  return { valid: false, reason: 'Missing webhook signature or secret token.' };
 }
 
 export function detectChatwootChannel(payload: ChatwootWebhookPayload): ChatwootChannelType {
@@ -223,7 +240,8 @@ export function buildChatwootEventKey(payload: ChatwootWebhookPayload): string {
 
 export function classifyChatwootWebhookEvent(
   payload: ChatwootWebhookPayload,
-  allowedInboxIds: number[] = []
+  allowedInboxIds: number[] = [],
+  expectedAccountId?: number
 ): ClassifiedChatwootAction {
   const event = String(payload.event || '').trim();
   const accountId = Number(payload.account?.id ?? payload.conversation?.account_id ?? 0);
@@ -236,8 +254,15 @@ export function classifyChatwootWebhookEvent(
     return { action: 'ignore', reason: 'Missing account or conversation identifier.' };
   }
 
-  if (allowedInboxIds.length > 0 && inboxId && !allowedInboxIds.includes(inboxId)) {
-    return { action: 'ignore', reason: `Inbox ${inboxId} is not configured for AI handling.` };
+  if (expectedAccountId && expectedAccountId > 0 && accountId !== expectedAccountId) {
+    return { action: 'ignore', reason: `Account ${accountId} does not match configured Chatwoot account.` };
+  }
+
+  if (allowedInboxIds.length > 0 && (!inboxId || Number.isNaN(inboxId) || !allowedInboxIds.includes(inboxId))) {
+    return {
+      action: 'ignore',
+      reason: inboxId ? `Inbox ${inboxId} is not configured for AI handling.` : 'Missing inbox identifier for AI handling.',
+    };
   }
 
   if (event === 'message_updated') {

@@ -119,85 +119,79 @@ function isDuplicateKeyError(err: unknown): boolean {
   );
 }
 
-export async function handleChatwootWebhook(req: RawBodyRequest, res: Response): Promise<void> {
-  // 1. Refuse automated processing if MongoDB is disconnected
-  if (mongoose.connection.readyState !== 1) {
-    console.error('Chatwoot webhook rejected: MongoDB is not connected.');
-    res.status(503).json({
-      success: false,
-      message: 'Persistence layer unavailable. Automated replies paused.',
-    });
-    return;
-  }
+function extractQueryParamString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
 
-  const cfg = getChatwootConfig();
-  const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(req.body || {}), 'utf8');
-  const signatureHeader = req.get('x-chatwoot-signature') || req.get('x-hub-signature-256');
-  const timestampHeader = req.get('x-chatwoot-timestamp');
-  const directSecretHeader = req.get('x-webhook-secret') || req.get('x-chatwoot-webhook-secret');
+export interface WebhookLogRecord {
+  status: 'processing' | 'processed' | 'ignored' | 'handoff' | 'failed';
+  reason?: string;
+  save: () => Promise<unknown>;
+}
 
-  // 2. Strictly validate webhook signature before touching state or calling AI
-  const sigCheck = verifyChatwootWebhookSignature({
-    secret: cfg.webhookSecret,
-    rawBody,
-    signatureHeader,
-    timestampHeader,
-    directSecretHeader,
-  });
+interface ConversationStateSnapshot {
+  handoffActive?: boolean;
+  lastInboundMessageId?: number;
+  recentHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
+}
 
-  if (!sigCheck.valid) {
-    console.warn(`Chatwoot webhook signature check failed: ${sigCheck.reason}`);
-    res.status(401).json({
-      success: false,
-      message: sigCheck.reason || 'Invalid webhook signature.',
-    });
-    return;
-  }
+export interface ChatwootWebhookDependencies {
+  isDbConnected: () => boolean;
+  getConfig: typeof getChatwootConfig;
+  createWebhookEvent: (doc: {
+    eventKey: string;
+    eventType: string;
+    accountId: number;
+    conversationId: number;
+    messageId?: number;
+    channel: string;
+    status: 'processing' | 'processed' | 'ignored' | 'handoff' | 'failed';
+  }) => Promise<WebhookLogRecord>;
+  findConversationState: (conversationId: number) => Promise<ConversationStateSnapshot | null>;
+  updateConversationState: (
+    conversationId: number,
+    setFields: Record<string, unknown>
+  ) => Promise<unknown>;
+  upsertConversationState: (
+    conversationId: number,
+    setFields: Record<string, unknown>
+  ) => Promise<unknown>;
+  generateReply: typeof generateCustomerSupportReply;
+  sendPublicMessage: typeof sendChatwootPublicMessage;
+  triggerHandoff: typeof triggerChatwootHumanHandoff;
+  onBackgroundTask?: (promise: Promise<void>) => void;
+}
 
-  const payload = (req.body || {}) as ChatwootWebhookPayload;
-  const action = classifyChatwootWebhookEvent(payload, cfg.allowedInboxIds);
+const defaultWebhookDeps: ChatwootWebhookDependencies = {
+  isDbConnected: () => mongoose.connection.readyState === 1,
+  getConfig: getChatwootConfig,
+  createWebhookEvent: (doc) => ChatwootWebhookEvent.create(doc),
+  findConversationState: (conversationId) =>
+    ChatwootConversationState.findOne({ conversationId }).lean<ConversationStateSnapshot>(),
+  updateConversationState: (conversationId, setFields) =>
+    ChatwootConversationState.updateOne({ conversationId }, { $set: setFields }),
+  upsertConversationState: (conversationId, setFields) =>
+    ChatwootConversationState.findOneAndUpdate(
+      { conversationId },
+      { $set: setFields },
+      { upsert: true, returnDocument: 'after' }
+    ),
+  generateReply: generateCustomerSupportReply,
+  sendPublicMessage: sendChatwootPublicMessage,
+  triggerHandoff: triggerChatwootHumanHandoff,
+};
 
-  if (action.action === 'ignore') {
-    res.status(200).json({
-      success: true,
-      ignored: true,
-      reason: action.reason,
-    });
-    return;
-  }
-
-  // 3. Atomic deduplication in MongoDB via unique eventKey index
-  const eventKey = buildChatwootEventKey(payload);
-  let webhookLog;
-  try {
-    webhookLog = await ChatwootWebhookEvent.create({
-      eventKey,
-      eventType: String(payload.event || 'unknown'),
-      accountId: action.accountId,
-      conversationId: action.conversationId,
-      messageId: 'messageId' in action ? action.messageId : payload.id,
-      channel: action.channel,
-      status: 'processing',
-    });
-  } catch (err) {
-    if (isDuplicateKeyError(err)) {
-      res.status(200).json({
-        success: true,
-        duplicate: true,
-        eventKey,
-      });
-      return;
-    }
-    console.error('Chatwoot webhook deduplication insert failed:', err);
-    res.status(503).json({
-      success: false,
-      message: 'Could not persist webhook event safely.',
-    });
-    return;
-  }
+async function processWebhookActionAsync(params: {
+  action: Exclude<ReturnType<typeof classifyChatwootWebhookEvent>, { action: 'ignore' }>;
+  payload: ChatwootWebhookPayload;
+  webhookLog: WebhookLogRecord;
+  supportTeamId: number | null;
+  deps: ChatwootWebhookDependencies;
+}): Promise<void> {
+  const { action, payload, webhookLog, supportTeamId, deps } = params;
 
   try {
-    // 4. WhatsApp / channel delivery status updates (never reply to these)
+    // WhatsApp / channel delivery status updates (never reply to these)
     if (action.action === 'delivery_event') {
       if (action.deliveryStatus === 'failed') {
         console.warn(
@@ -207,90 +201,62 @@ export async function handleChatwootWebhook(req: RawBodyRequest, res: Response):
       webhookLog.status = 'processed';
       webhookLog.reason = `Delivery status "${action.deliveryStatus}" recorded.`;
       await webhookLog.save();
-      res.status(200).json({ success: true, deliveryStatus: action.deliveryStatus });
       return;
     }
 
-    // 5. Human agent takeover or assignment -> pause AI immediately
+    // Human agent takeover or assignment -> pause AI immediately
     if (action.action === 'pause_for_human_agent') {
-      await ChatwootConversationState.findOneAndUpdate(
-        { conversationId: action.conversationId },
-        {
-          $set: {
-            accountId: action.accountId,
-            ...(action.inboxId ? { inboxId: action.inboxId } : {}),
-            channel: action.channel,
-            handoffActive: true,
-            handoffReason: action.reason,
-            assignedAgentId: action.assignedAgentId ?? null,
-            conversationStatus: 'open',
-            handoffTriggeredAt: new Date(),
-          },
-        },
-        { upsert: true, returnDocument: 'after' }
-      );
+      await deps.upsertConversationState(action.conversationId, {
+        accountId: action.accountId,
+        ...(action.inboxId ? { inboxId: action.inboxId } : {}),
+        channel: action.channel,
+        handoffActive: true,
+        handoffReason: action.reason,
+        assignedAgentId: action.assignedAgentId ?? null,
+        conversationStatus: 'open',
+        handoffTriggeredAt: new Date(),
+      });
 
       webhookLog.status = 'handoff';
       webhookLog.reason = action.reason;
       await webhookLog.save();
-      res.status(200).json({ success: true, handoffActive: true });
       return;
     }
 
-    // 6. Conversation resolved or returned to pending -> resume AI for future inquiries
+    // Conversation resolved or returned to pending -> resume AI for future inquiries
     if (action.action === 'resume_ai') {
-      await ChatwootConversationState.findOneAndUpdate(
-        { conversationId: action.conversationId },
-        {
-          $set: {
-            accountId: action.accountId,
-            ...(action.inboxId ? { inboxId: action.inboxId } : {}),
-            channel: action.channel,
-            handoffActive: false,
-            handoffReason: '',
-            assignedAgentId: null,
-            conversationStatus:
-              String(payload.conversation?.status || '').toLowerCase() === 'pending'
-                ? 'pending'
-                : 'resolved',
-            resumedAt: new Date(),
-          },
-        },
-        { upsert: true, returnDocument: 'after' }
-      );
+      await deps.upsertConversationState(action.conversationId, {
+        accountId: action.accountId,
+        ...(action.inboxId ? { inboxId: action.inboxId } : {}),
+        channel: action.channel,
+        handoffActive: false,
+        handoffReason: '',
+        assignedAgentId: null,
+        conversationStatus:
+          String(payload.conversation?.status || '').toLowerCase() === 'pending'
+            ? 'pending'
+            : 'resolved',
+        resumedAt: new Date(),
+      });
 
       webhookLog.status = 'processed';
       webhookLog.reason = action.reason;
       await webhookLog.save();
-      res.status(200).json({ success: true, handoffActive: false, resumed: true });
       return;
     }
 
-    // 7. Incoming customer message -> check conversation handoff state
-    const existingState = await ChatwootConversationState.findOne({
-      conversationId: action.conversationId,
-    }).lean();
+    // Incoming customer message -> check conversation handoff state
+    const existingState = await deps.findConversationState(action.conversationId);
 
     if (existingState?.handoffActive) {
-      await ChatwootConversationState.updateOne(
-        { conversationId: action.conversationId },
-        {
-          $set: {
-            lastInboundAt: new Date(),
-            ...(action.messageId ? { lastInboundMessageId: action.messageId } : {}),
-          },
-        }
-      );
+      await deps.updateConversationState(action.conversationId, {
+        lastInboundAt: new Date(),
+        ...(action.messageId ? { lastInboundMessageId: action.messageId } : {}),
+      });
 
       webhookLog.status = 'ignored';
       webhookLog.reason = 'Conversation is currently handled by a human agent; AI paused.';
       await webhookLog.save();
-      res.status(200).json({
-        success: true,
-        ignored: true,
-        handoffActive: true,
-        reason: webhookLog.reason,
-      });
       return;
     }
 
@@ -298,28 +264,25 @@ export async function handleChatwootWebhook(req: RawBodyRequest, res: Response):
       webhookLog.status = 'ignored';
       webhookLog.reason = 'Message already processed for this conversation.';
       await webhookLog.save();
-      res.status(200).json({ success: true, duplicate: true });
       return;
     }
 
     const inboundAt = new Date();
-    const recentHistory = (
-      (existingState?.recentHistory as Array<{ role: 'user' | 'assistant'; text: string }> | undefined) || []
-    ).map((t) => ({
+    const recentHistory = (existingState?.recentHistory || []).map((t) => ({
       role: t.role,
       text: t.text,
     }));
 
-    // 8. Generate Gemini AI customer-support reply (strictly non-confidential context)
-    const aiResult = await generateCustomerSupportReply({
+    // Generate Gemini AI customer-support reply (strictly non-confidential context)
+    const aiResult = await deps.generateReply({
       message: action.content,
       channel: action.channel,
       hasAttachmentsOnly: action.hasAttachmentsOnly,
       recentHistory,
     });
 
-    // 9. Deliver public reply back to Chatwoot (never private note)
-    const delivery = await sendChatwootPublicMessage({
+    // Deliver public reply back to Chatwoot (never private note)
+    const delivery = await deps.sendPublicMessage({
       accountId: action.accountId,
       conversationId: action.conversationId,
       content: aiResult.reply,
@@ -328,22 +291,21 @@ export async function handleChatwootWebhook(req: RawBodyRequest, res: Response):
     });
 
     if (!delivery.ok) {
+      console.error(
+        `Chatwoot async delivery failed (conversation=${action.conversationId}): ${delivery.error || 'Unknown error'}`
+      );
       webhookLog.status = 'failed';
       webhookLog.reason = delivery.error || 'Failed to deliver Chatwoot reply.';
       await webhookLog.save();
-      res.status(502).json({
-        success: false,
-        message: 'Failed to deliver automated response to Chatwoot.',
-      });
       return;
     }
 
-    // 10. Trigger Chatwoot handoff if requested or low confidence / emergency
+    // Trigger Chatwoot handoff if requested or low confidence / emergency
     if (aiResult.needsHumanHandoff) {
-      const handoffRes = await triggerChatwootHumanHandoff({
+      const handoffRes = await deps.triggerHandoff({
         accountId: action.accountId,
         conversationId: action.conversationId,
-        teamId: cfg.supportTeamId,
+        teamId: supportTeamId,
       });
       if (!handoffRes.ok) {
         console.warn(
@@ -358,53 +320,159 @@ export async function handleChatwootWebhook(req: RawBodyRequest, res: Response):
       { role: 'assistant' as const, text: aiResult.reply, timestamp: new Date() },
     ].slice(-10);
 
-    await ChatwootConversationState.findOneAndUpdate(
-      { conversationId: action.conversationId },
-      {
-        $set: {
-          accountId: action.accountId,
-          ...(action.inboxId ? { inboxId: action.inboxId } : {}),
-          channel: action.channel,
-          ...(action.contactId ? { contactId: action.contactId } : {}),
-          contactName: action.contactName,
-          contactPhone: action.contactPhone,
-          handoffActive: aiResult.needsHumanHandoff,
-          handoffReason: aiResult.handoffReason,
-          conversationStatus: aiResult.needsHumanHandoff ? 'open' : 'pending',
-          recentHistory: updatedTurns,
-          lastInboundAt: inboundAt,
-          ...(action.messageId ? { lastInboundMessageId: action.messageId } : {}),
-          ...(delivery.messageId ? { lastOutboundMessageId: delivery.messageId } : {}),
-          ...(aiResult.needsHumanHandoff ? { handoffTriggeredAt: new Date() } : {}),
-        },
-      },
-      { upsert: true, new: true }
-    );
+    await deps.upsertConversationState(action.conversationId, {
+      accountId: action.accountId,
+      ...(action.inboxId ? { inboxId: action.inboxId } : {}),
+      channel: action.channel,
+      ...(action.contactId ? { contactId: action.contactId } : {}),
+      contactName: action.contactName,
+      contactPhone: action.contactPhone,
+      handoffActive: aiResult.needsHumanHandoff,
+      handoffReason: aiResult.handoffReason,
+      conversationStatus: aiResult.needsHumanHandoff ? 'open' : 'pending',
+      recentHistory: updatedTurns,
+      lastInboundAt: inboundAt,
+      ...(action.messageId ? { lastInboundMessageId: action.messageId } : {}),
+      ...(delivery.messageId ? { lastOutboundMessageId: delivery.messageId } : {}),
+      ...(aiResult.needsHumanHandoff ? { handoffTriggeredAt: new Date() } : {}),
+    });
 
     webhookLog.status = aiResult.needsHumanHandoff ? 'handoff' : 'processed';
     webhookLog.reason = aiResult.needsHumanHandoff
       ? aiResult.handoffReason
       : `AI replied (${aiResult.intent})`;
     await webhookLog.save();
-
-    res.status(200).json({
-      success: true,
-      intent: aiResult.intent,
-      handoffActive: aiResult.needsHumanHandoff,
-      outboundMessageId: delivery.messageId,
-    });
   } catch (err) {
-    console.error('Chatwoot webhook processing error:', err);
+    console.error('Chatwoot async webhook processing error:', err);
     try {
       webhookLog.status = 'failed';
       webhookLog.reason = err instanceof Error ? err.message : 'Unexpected processing error';
       await webhookLog.save();
-    } catch {
-      // Ignore secondary logging error
+    } catch (saveErr) {
+      console.error('Chatwoot webhook failure-state persistence error:', saveErr);
     }
-    res.status(500).json({
-      success: false,
-      message: 'Failed to process Chatwoot webhook event.',
-    });
   }
 }
+
+export function createChatwootWebhookHandler(
+  overrides?: Partial<ChatwootWebhookDependencies>
+): (req: RawBodyRequest, res: Response) => Promise<void> {
+  const deps: ChatwootWebhookDependencies = {
+    ...defaultWebhookDeps,
+    ...overrides,
+  };
+
+  return async function handleChatwootWebhookRequest(
+    req: RawBodyRequest,
+    res: Response
+  ): Promise<void> {
+    const cfg = deps.getConfig();
+    const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const signatureHeader = req.get('x-chatwoot-signature') || req.get('x-hub-signature-256');
+    const timestampHeader = req.get('x-chatwoot-timestamp');
+    const directSecretHeader = req.get('x-webhook-secret') || req.get('x-chatwoot-webhook-secret');
+    const querySecret = extractQueryParamString(req.query?.secret);
+    const queryToken = extractQueryParamString(req.query?.token);
+
+    // 1. Strictly validate webhook signature or shared secret before touching state or calling AI
+    const sigCheck = verifyChatwootWebhookSignature({
+      secret: cfg.webhookSecret,
+      rawBody,
+      signatureHeader,
+      timestampHeader,
+      directSecretHeader,
+      querySecret,
+      queryToken,
+    });
+
+    if (!sigCheck.valid) {
+      console.warn(`Chatwoot webhook signature check failed: ${sigCheck.reason}`);
+      res.status(401).json({
+        success: false,
+        message: sigCheck.reason || 'Invalid webhook signature.',
+      });
+      return;
+    }
+
+    // 2. Refuse automated processing if MongoDB is disconnected
+    if (!deps.isDbConnected()) {
+      console.error('Chatwoot webhook rejected: MongoDB is not connected.');
+      res.status(503).json({
+        success: false,
+        message: 'Persistence layer unavailable. Automated replies paused.',
+      });
+      return;
+    }
+
+    // 3. Validate Chatwoot account, inbox, and classify event
+    const payload = (req.body || {}) as ChatwootWebhookPayload;
+    const action = classifyChatwootWebhookEvent(
+      payload,
+      cfg.allowedInboxIds,
+      cfg.accountId > 0 ? cfg.accountId : undefined
+    );
+
+    if (action.action === 'ignore') {
+      res.status(200).json({
+        success: true,
+        ignored: true,
+        reason: action.reason,
+      });
+      return;
+    }
+
+    // 4. Atomic deduplication in MongoDB via unique eventKey index
+    const eventKey = buildChatwootEventKey(payload);
+    let webhookLog: WebhookLogRecord;
+    try {
+      webhookLog = await deps.createWebhookEvent({
+        eventKey,
+        eventType: String(payload.event || 'unknown'),
+        accountId: action.accountId,
+        conversationId: action.conversationId,
+        messageId: 'messageId' in action ? action.messageId : payload.id,
+        channel: action.channel,
+        status: 'processing',
+      });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        res.status(200).json({
+          success: true,
+          duplicate: true,
+          eventKey,
+        });
+        return;
+      }
+      console.error('Chatwoot webhook deduplication insert failed:', err);
+      res.status(503).json({
+        success: false,
+        message: 'Could not persist webhook event safely.',
+      });
+      return;
+    }
+
+    // 5. Acknowledge immediately (<5s Chatwoot Agent Bot SLA), then process AI + Chatwoot API asynchronously
+    res.status(200).json({
+      success: true,
+      accepted: true,
+      eventKey,
+      action: action.action,
+    });
+
+    const backgroundPromise = new Promise<void>((resolve) => {
+      setImmediate(() => {
+        void processWebhookActionAsync({
+          action,
+          payload,
+          webhookLog,
+          supportTeamId: cfg.supportTeamId,
+          deps,
+        }).finally(resolve);
+      });
+    });
+
+    deps.onBackgroundTask?.(backgroundPromise);
+  };
+}
+
+export const handleChatwootWebhook = createChatwootWebhookHandler();
