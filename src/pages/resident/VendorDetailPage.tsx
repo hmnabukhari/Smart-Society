@@ -24,17 +24,35 @@ const TIME_SLOTS = [
   '18:00 - 20:00',
 ];
 
-function localCalendarDate(daysAhead = 0) {
-  const date = new Date();
-  date.setDate(date.getDate() + daysAhead);
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function localCalendarDate(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function isValidBookingDate(value: string, today: string) {
-  // Date inputs normalize valid dates and return an empty string for invalid ones.
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= today;
+function nextWorkingDate(today: string, days: string[]) {
+  if (!days.length) return '';
+  // Start tomorrow, using local noon to avoid UTC shifts and midnight transitions.
+  const date = new Date(`${today}T12:00:00`);
+  for (let offset = 1; offset <= 7; offset++) {
+    date.setDate(date.getDate() + 1);
+    if (days.includes(WEEKDAYS[date.getDay()])) return localCalendarDate(date);
+  }
+  return '';
+}
+
+function bookingDateError(value: string, today: string, days: string[]) {
+  if (!days.length) return 'No working days are listed for this provider. Booking is unavailable.';
+  const date = new Date(`${value}T12:00:00`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || localCalendarDate(date) !== value || value < today) {
+    return 'Please choose today or a future date for your booking.';
+  }
+  if (!days.includes(WEEKDAYS[date.getDay()])) {
+    return 'This provider does not work on the selected day. Please choose an available day.';
+  }
+  return '';
 }
 
 export function VendorDetailPage() {
@@ -49,10 +67,7 @@ export function VendorDetailPage() {
 
   const [today, setToday] = useState(() => localCalendarDate());
   const [problemDescription, setProblemDescription] = useState(navState.problemDescription || '');
-  const [scheduledDate, setScheduledDate] = useState(() => localCalendarDate(1));
-  const dateError = isValidBookingDate(scheduledDate, today)
-    ? ''
-    : 'Please choose today or a future date for your booking.';
+  const [selection, setSelection] = useState<{ vendorId: string; date: string }>();
   const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[0]);
   const [formError, setFormError] = useState('');
 
@@ -64,6 +79,16 @@ export function VendorDetailPage() {
     },
     enabled: Boolean(id),
   });
+
+  const availability = vendor?.availability;
+  const workingDays = Array.isArray(availability?.days)
+    ? availability.days.filter(day => WEEKDAYS.includes(day))
+    : [];
+  const daysLabel = workingDays.join(', ') || 'Not provided';
+  const scheduledDate = selection && selection.vendorId === vendor?._id
+    ? selection.date
+    : nextWorkingDate(today, workingDays);
+  const dateError = bookingDateError(scheduledDate, today, workingDays);
 
   const bookingMutation = useMutation({
     mutationFn: async () => {
@@ -96,7 +121,7 @@ export function VendorDetailPage() {
     // The form may have been left open overnight.
     const currentDate = localCalendarDate();
     setToday(currentDate);
-    if (!isValidBookingDate(scheduledDate, currentDate)) {
+    if (!availability?.isAvailable || bookingDateError(scheduledDate, currentDate, workingDays)) {
       return;
     }
     bookingMutation.mutate();
@@ -158,7 +183,9 @@ export function VendorDetailPage() {
               <div>
                 <p className="text-xs font-medium text-slate-500">Working Hours</p>
                 <p className="mt-1 text-xs font-semibold text-[#0F1E36]">
-                  {vendor.availability.startHour} – {vendor.availability.endHour}
+                  {availability?.startHour && availability.endHour
+                    ? `${availability.startHour} – ${availability.endHour}`
+                    : 'Not provided'}
                 </p>
               </div>
             </div>
@@ -174,7 +201,7 @@ export function VendorDetailPage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-[#1B4332]" aria-hidden="true" />
-                Days: {vendor.availability.days.join(', ')}
+                Days: {daysLabel}
               </span>
             </div>
           </section>
@@ -244,11 +271,12 @@ export function VendorDetailPage() {
                 type="date"
                 required
                 min={today}
+                disabled={!workingDays.length}
                 onFocus={() => setToday(localCalendarDate())}
                 aria-invalid={Boolean(dateError)}
-                aria-describedby={dateError ? 'booking-date-error' : undefined}
+                aria-describedby={dateError ? 'booking-date-error booking-days' : 'booking-days'}
                 value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
+                onChange={(e) => setSelection({ vendorId: vendor._id, date: e.target.value })}
                 className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
               />
               {dateError && (
@@ -256,8 +284,8 @@ export function VendorDetailPage() {
                   {dateError}
                 </p>
               )}
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Available days: {vendor.availability.days.join(', ')}
+              <p id="booking-days" className="mt-1.5 text-[11px] text-slate-500">
+                Available days: {daysLabel}
               </p>
             </div>
 
@@ -284,12 +312,12 @@ export function VendorDetailPage() {
 
             <button
               type="submit"
-              disabled={!vendor.availability.isAvailable || bookingMutation.isPending}
+              disabled={!availability?.isAvailable || Boolean(dateError) || bookingMutation.isPending}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] disabled:opacity-50 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               <span>
-                {!vendor.availability.isAvailable
+                {!availability?.isAvailable || !workingDays.length
                   ? 'Provider Currently Unavailable'
                   : bookingMutation.isPending
                   ? 'Submitting Booking...'
