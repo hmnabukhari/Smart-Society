@@ -295,6 +295,36 @@ test('verifyChatwootWebhookSignature supports query secret/token and rejects inv
     verifyChatwootWebhookSignature({ secret: '', rawBody, querySecret: secret }).valid,
     false
   );
+
+  // Chatwoot v4.20+ Agent Bots send X-Chatwoot-Signature signed with a hidden auto-generated secret
+  const hiddenBotSig = `sha256=${crypto.createHmac('sha256', 'chatwoot-hidden-bot-secret').update(rawBody).digest('hex')}`;
+  assert.equal(
+    verifyChatwootWebhookSignature({
+      secret,
+      rawBody,
+      signatureHeader: hiddenBotSig,
+      querySecret: secret,
+    }).valid,
+    true
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({
+      secret,
+      rawBody,
+      signatureHeader: hiddenBotSig,
+      queryToken: secret,
+    }).valid,
+    true
+  );
+  assert.equal(
+    verifyChatwootWebhookSignature({
+      secret,
+      rawBody,
+      signatureHeader: hiddenBotSig,
+      querySecret: 'wrong-secret',
+    }).valid,
+    false
+  );
 });
 
 function createMockWebhookReqRes(opts: {

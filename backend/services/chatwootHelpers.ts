@@ -147,24 +147,26 @@ export function verifyChatwootWebhookSignature(params: {
     ? params.rawBody
     : Buffer.from(params.rawBody || '', 'utf8');
 
+  let lastFailureReason: string | undefined;
+
   if (params.signatureHeader) {
     const cleanedSig = params.signatureHeader.trim().replace(/^sha256=/i, '').toLowerCase();
     if (!/^[a-f0-9]{64}$/.test(cleanedSig)) {
-      return { valid: false, reason: 'Malformed webhook HMAC signature format.' };
-    }
+      lastFailureReason = 'Malformed webhook HMAC signature format.';
+    } else {
+      const candidates: string[] = [];
+      if (params.timestampHeader?.trim()) {
+        const signedPayload = `${params.timestampHeader.trim()}.${rawBuf.toString('utf8')}`;
+        candidates.push(crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex'));
+      }
+      candidates.push(crypto.createHmac('sha256', secret).update(rawBuf).digest('hex'));
 
-    const candidates: string[] = [];
-    if (params.timestampHeader?.trim()) {
-      const signedPayload = `${params.timestampHeader.trim()}.${rawBuf.toString('utf8')}`;
-      candidates.push(crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex'));
+      const matched = candidates.some((expected) => timingSafeHexOrStringEqual(cleanedSig, expected));
+      if (matched) {
+        return { valid: true };
+      }
+      lastFailureReason = 'Invalid webhook HMAC signature.';
     }
-    candidates.push(crypto.createHmac('sha256', secret).update(rawBuf).digest('hex'));
-
-    const matched = candidates.some((expected) => timingSafeHexOrStringEqual(cleanedSig, expected));
-    if (matched) {
-      return { valid: true };
-    }
-    return { valid: false, reason: 'Invalid webhook HMAC signature.' };
   }
 
   if (params.directSecretHeader) {
@@ -172,7 +174,7 @@ export function verifyChatwootWebhookSignature(params: {
     if (timingSafeHexOrStringEqual(cleanedDirect, secret)) {
       return { valid: true };
     }
-    return { valid: false, reason: 'Invalid webhook secret header.' };
+    lastFailureReason = 'Invalid webhook secret header.';
   }
 
   const candidateQuerySecret =
@@ -187,10 +189,10 @@ export function verifyChatwootWebhookSignature(params: {
     if (cleanedQuery && timingSafeHexOrStringEqual(cleanedQuery, secret)) {
       return { valid: true };
     }
-    return { valid: false, reason: 'Invalid webhook secret token.' };
+    lastFailureReason = 'Invalid webhook secret token.';
   }
 
-  return { valid: false, reason: 'Missing webhook signature or secret token.' };
+  return { valid: false, reason: lastFailureReason || 'Missing webhook signature or secret token.' };
 }
 
 export function detectChatwootChannel(payload: ChatwootWebhookPayload): ChatwootChannelType {
