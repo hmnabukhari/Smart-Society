@@ -2,9 +2,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let memoryServer: MongoMemoryServer | null = null;
+interface MemoryServerLike {
+  getUri: () => string;
+  stop: () => Promise<unknown>;
+}
+
+let memoryServer: MemoryServerLike | null = null;
 let isConnected = false;
 
 function resolveMemoryBinaryConfig(): { downloadDir?: string } {
@@ -45,6 +49,7 @@ export async function connectDB(): Promise<typeof mongoose> {
   }
 
   if (!memoryServer) {
+    const { MongoMemoryServer } = await import('mongodb-memory-server');
     const binaryConfig = resolveMemoryBinaryConfig();
     memoryServer = await MongoMemoryServer.create({
       instance: {

@@ -31,27 +31,72 @@ jobs:
       - name: Build frontend and bundled production server
         run: npm run build
 
-      - name: Prune development dependencies and package production zip
+      - name: Package slim production zip (server runtime dependencies only)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          npm prune --omit=dev --no-audit --no-fund
           if (Test-Path deploy_pkg) { Remove-Item deploy_pkg -Recurse -Force }
           if (Test-Path deploy.zip) { Remove-Item deploy.zip -Force }
           New-Item -ItemType Directory -Path deploy_pkg | Out-Null
 
           Copy-Item dist -Destination deploy_pkg\dist -Recurse -Force
+          if (Test-Path deploy_pkg\dist\assets\aistudio) {
+            Remove-Item deploy_pkg\dist\assets\aistudio -Recurse -Force
+          }
           Copy-Item dist-server -Destination deploy_pkg\dist-server -Recurse -Force
-          Copy-Item node_modules -Destination deploy_pkg\node_modules -Recurse -Force
-          Copy-Item package.json -Destination deploy_pkg\package.json -Force
           Copy-Item server.cjs -Destination deploy_pkg\server.cjs -Force
           Copy-Item web.config -Destination deploy_pkg\web.config -Force
+
+          # Only include the exact Node.js runtime packages imported by dist-server/server.mjs.
+          # Frontend/build packages are already bundled into dist/, and mongodb-memory-server is dev-only.
+          @'
+          const fs = require('fs');
+          const rootPkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const runtimePkgs = [
+            '@google/genai',
+            'bcryptjs',
+            'cloudinary',
+            'cookie-parser',
+            'cors',
+            'dotenv',
+            'express',
+            'express-rate-limit',
+            'express-validator',
+            'jsonwebtoken',
+            'mongoose',
+          ];
+          const deps = {};
+          for (const name of runtimePkgs) {
+            if (!rootPkg.dependencies || !rootPkg.dependencies[name]) {
+              throw new Error('Missing runtime dependency in package.json: ' + name);
+            }
+            deps[name] = rootPkg.dependencies[name];
+          }
+          const prodPkg = {
+            name: 'smartsociety-production',
+            private: true,
+            version: rootPkg.version || '1.0.0',
+            type: 'module',
+            engines: rootPkg.engines || { node: '>=22.0.0 <23.0.0' },
+            scripts: { start: 'node server.cjs' },
+            dependencies: deps,
+          };
+          fs.writeFileSync('deploy_pkg/package.json', JSON.stringify(prodPkg, null, 2));
+          '@ | node -
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to generate production package.json' }
+
+          Push-Location deploy_pkg
+          npm install --omit=dev --no-audit --no-fund --no-package-lock
+          if ($LASTEXITCODE -ne 0) { throw 'npm install for production package failed' }
+          Pop-Location
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory(
             (Resolve-Path 'deploy_pkg').Path,
             (Join-Path $PWD 'deploy.zip')
           )
+          $zipSizeMB = [Math]::Round((Get-Item 'deploy.zip').Length / 1MB, 2)
+          Write-Host "Created slim deploy.zip ($zipSizeMB MB)"
 
       - name: Upload production zip artifact
         uses: actions/upload-artifact@v4
@@ -86,3 +131,4 @@ jobs:
           app-name: 'smartsociety'
           slot-name: 'Production'
           package: deploy.zip
+          clean: true
