@@ -24,6 +24,19 @@ const TIME_SLOTS = [
   '18:00 - 20:00',
 ];
 
+function localCalendarDate(daysAhead = 0) {
+  const date = new Date();
+  date.setDate(date.getDate() + daysAhead);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function isValidBookingDate(value: string, today: string) {
+  // Date inputs normalize valid dates and return an empty string for invalid ones.
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= today;
+}
+
 export function VendorDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -34,9 +47,12 @@ export function VendorDetailPage() {
     aiDetectedCategory?: string;
   };
 
-  const todayStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const [today, setToday] = useState(() => localCalendarDate());
   const [problemDescription, setProblemDescription] = useState(navState.problemDescription || '');
-  const [scheduledDate, setScheduledDate] = useState(todayStr);
+  const [scheduledDate, setScheduledDate] = useState(() => localCalendarDate(1));
+  const dateError = isValidBookingDate(scheduledDate, today)
+    ? ''
+    : 'Please choose today or a future date for your booking.';
   const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[0]);
   const [formError, setFormError] = useState('');
 
@@ -77,8 +93,10 @@ export function VendorDetailPage() {
       setFormError('Please describe the maintenance problem (at least 5 characters).');
       return;
     }
-    if (!scheduledDate) {
-      setFormError('Please choose a valid service date.');
+    // The form may have been left open overnight.
+    const currentDate = localCalendarDate();
+    setToday(currentDate);
+    if (!isValidBookingDate(scheduledDate, currentDate)) {
       return;
     }
     bookingMutation.mutate();
@@ -225,10 +243,19 @@ export function VendorDetailPage() {
                 id="booking-date"
                 type="date"
                 required
+                min={today}
+                onFocus={() => setToday(localCalendarDate())}
+                aria-invalid={Boolean(dateError)}
+                aria-describedby={dateError ? 'booking-date-error' : undefined}
                 value={scheduledDate}
                 onChange={(e) => setScheduledDate(e.target.value)}
                 className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
               />
+              {dateError && (
+                <p id="booking-date-error" role="alert" className="mt-1.5 text-xs text-red-700">
+                  {dateError}
+                </p>
+              )}
               <p className="mt-1.5 text-[11px] text-slate-500">
                 Available days: {vendor.availability.days.join(', ')}
               </p>
