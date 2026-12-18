@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, CheckCircle2, Clock, Mail, Phone, Star, Wrench } from 'lucide-react';
@@ -16,13 +16,78 @@ interface VendorDetail extends VendorItem {
   }>;
 }
 
-const TIME_SLOTS = [
-  '09:00 - 11:00',
-  '11:00 - 13:00',
-  '14:00 - 16:00',
-  '16:00 - 18:00',
-  '18:00 - 20:00',
-];
+interface BookingReview {
+  vendorId: string;
+  businessName: string;
+  category: string;
+  basePrice: number;
+  priceUnit: string;
+  problemDescription: string;
+  scheduledDate: string;
+  timeSlot: string;
+}
+
+const SLOT_MINUTES = 120;
+
+function parseTime(value: string | undefined) {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+function formatTime(minutes: number) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function bookingSlots(availability: VendorItem['availability'] | undefined, date: string, now: Date) {
+  const slots: string[] = [];
+  const start = parseTime(availability?.startHour);
+  const end = parseTime(availability?.endHour);
+  if (start === null || end === null || start >= end) {
+    return { slots, error: 'This provider’s working hours are missing or invalid.' };
+  }
+  if (end - start < SLOT_MINUTES) {
+    return { slots, error: 'No two-hour slot fits within this provider’s working hours.' };
+  }
+
+  const currentMinute = date === localCalendarDate(now) ? now.getHours() * 60 + now.getMinutes() : -1;
+  for (let minute = start; minute + SLOT_MINUTES <= end; minute += SLOT_MINUTES) {
+    if (minute <= currentMinute) continue;
+    slots.push(`${formatTime(minute)} - ${formatTime(minute + SLOT_MINUTES)}`);
+  }
+  return { slots, error: slots.length ? '' : 'No slots remain today. Choose another working day.' };
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function localCalendarDate(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function nextWorkingDate(today: string, days: string[]) {
+  if (!days.length) return '';
+  // Start tomorrow, using local noon to avoid UTC shifts and midnight transitions.
+  const date = new Date(`${today}T12:00:00`);
+  for (let offset = 1; offset <= 7; offset++) {
+    date.setDate(date.getDate() + 1);
+    if (days.includes(WEEKDAYS[date.getDay()])) return localCalendarDate(date);
+  }
+  return '';
+}
+
+function bookingDateError(value: string, today: string, days: string[]) {
+  if (!days.length) return 'No working days are listed for this provider. Booking is unavailable.';
+  const date = new Date(`${value}T12:00:00`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || localCalendarDate(date) !== value || value < today) {
+    return 'Please choose today or a future date for your booking.';
+  }
+  if (!days.includes(WEEKDAYS[date.getDay()])) {
+    return 'This provider does not work on the selected day. Please choose an available day.';
+  }
+  return '';
+}
 
 export function VendorDetailPage() {
   const { id } = useParams();
@@ -34,11 +99,25 @@ export function VendorDetailPage() {
     aiDetectedCategory?: string;
   };
 
-  const todayStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const [now, setNow] = useState(() => new Date());
+  const today = localCalendarDate(now);
   const [problemDescription, setProblemDescription] = useState(navState.problemDescription || '');
-  const [scheduledDate, setScheduledDate] = useState(todayStr);
-  const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[0]);
+  const [selection, setSelection] = useState<{ vendorId: string; date: string }>();
+  const [selectedSlot, setSelectedSlot] = useState('');
   const [formError, setFormError] = useState('');
+  const [review, setReview] = useState<BookingReview | null>(null);
+  const submitting = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const wasReviewing = useRef(false);
+
+  useEffect(() => {
+    if (review || wasReviewing.current) heading.current?.focus();
+    wasReviewing.current = Boolean(review);
+  }, [review]);
+
+  useEffect(() => {
+    setReview(null);
+  }, [id]);
 
   const { data: vendor, isLoading, isError } = useQuery<VendorDetail>({
     queryKey: ['vendor-detail', id],
@@ -49,14 +128,43 @@ export function VendorDetailPage() {
     enabled: Boolean(id),
   });
 
+  const availability = vendor?.availability;
+  const workingDays = Array.isArray(availability?.days)
+    ? availability.days.filter(day => WEEKDAYS.includes(day))
+    : [];
+  const daysLabel = workingDays.join(', ') || 'Not provided';
+  const scheduledDate = selection && selection.vendorId === vendor?._id
+    ? selection.date
+    : nextWorkingDate(today, workingDays);
+  const dateError = bookingDateError(scheduledDate, today, workingDays);
+  const { slots, error: slotError } = dateError || !availability?.isAvailable
+    ? { slots: [], error: '' }
+    : bookingSlots(availability, scheduledDate, now);
+  const timeSlot = slots.includes(selectedSlot) ? selectedSlot : slots[0] ?? '';
+
+  useEffect(() => {
+    setSelectedSlot('');
+  }, [id, scheduledDate]);
+
+  // Refresh at the next local minute boundary and after returning to the tab.
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    const timer = window.setTimeout(refresh, 60_000 - Date.now() % 60_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [now]);
+
   const bookingMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (booking: BookingReview) => {
       const res = await api.post('/bookings', {
-        vendorId: id,
-        problemDescription: problemDescription.trim(),
+        vendorId: booking.vendorId,
+        problemDescription: booking.problemDescription,
         aiDetectedCategory: navState.aiDetectedCategory || '',
-        scheduledDate,
-        timeSlot,
+        scheduledDate: booking.scheduledDate,
+        timeSlot: booking.timeSlot,
       });
       return res.data.data;
     },
@@ -66,28 +174,66 @@ export function VendorDetailPage() {
       navigate('/resident/bookings');
     },
     onError: (err) => {
+      submitting.current = false;
+      setReview(null);
       setFormError(getApiErrorMessage(err, 'Unable to submit booking.'));
     },
   });
-
-  const handleBook = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-    if (problemDescription.trim().length < 5) {
-      setFormError('Please describe the maintenance problem (at least 5 characters).');
-      return;
-    }
-    if (!scheduledDate) {
-      setFormError('Please choose a valid service date.');
-      return;
-    }
-    bookingMutation.mutate();
-  };
 
   if (isLoading) return <LoadingState rows={4} />;
   if (isError || !vendor) return <ErrorBanner message="Vendor profile could not be loaded." />;
 
   const catName = typeof vendor.categoryId === 'object' ? vendor.categoryId.name : 'Service';
+  const draft: BookingReview = {
+    vendorId: vendor._id,
+    businessName: vendor.businessName,
+    category: catName,
+    basePrice: vendor.basePrice,
+    priceUnit: vendor.priceUnit,
+    problemDescription: problemDescription.trim(),
+    scheduledDate,
+    timeSlot,
+  };
+
+  const validateBooking = (booking: BookingReview) => {
+    const current = new Date();
+    setNow(current);
+    const length = Array.from(booking.problemDescription.trim()).length;
+    if (length < 5 || length > 1000) {
+      return 'Please describe the maintenance problem in 5 to 1,000 characters.';
+    }
+    if (!availability?.isAvailable) return 'This provider is currently unavailable.';
+    const error = bookingDateError(booking.scheduledDate, localCalendarDate(current), workingDays);
+    if (error) return error;
+    if (!bookingSlots(availability, booking.scheduledDate, current).slots.includes(booking.timeSlot)) {
+      return 'That time slot is no longer available. Please review your booking time.';
+    }
+    const fields = Object.keys(draft) as (keyof BookingReview)[];
+    if (booking.vendorId !== id || fields.some(key => booking[key] !== draft[key])) {
+      return 'Booking details have changed. Please review them again.';
+    }
+    return '';
+  };
+
+  const handleReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (review || submitting.current || bookingMutation.isPending) return;
+    const error = validateBooking(draft);
+    setFormError(error);
+    if (!error) setReview(draft);
+  };
+
+  const confirmBooking = () => {
+    if (!review || submitting.current || bookingMutation.isPending) return;
+    const error = validateBooking(review);
+    if (error) {
+      setReview(null);
+      setFormError(error);
+      return;
+    }
+    submitting.current = true;
+    bookingMutation.mutate(review);
+  };
 
   return (
     <div className="space-y-6">
@@ -140,7 +286,9 @@ export function VendorDetailPage() {
               <div>
                 <p className="text-xs font-medium text-slate-500">Working Hours</p>
                 <p className="mt-1 text-xs font-semibold text-[#0F1E36]">
-                  {vendor.availability.startHour} – {vendor.availability.endHour}
+                  {availability?.startHour && availability.endHour
+                    ? `${availability.startHour} – ${availability.endHour}`
+                    : 'Not provided'}
                 </p>
               </div>
             </div>
@@ -156,7 +304,7 @@ export function VendorDetailPage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-[#1B4332]" aria-hidden="true" />
-                Days: {vendor.availability.days.join(', ')}
+                Days: {daysLabel}
               </span>
             </div>
           </section>
@@ -191,15 +339,49 @@ export function VendorDetailPage() {
         </div>
 
         {/* Booking Form */}
-        <section className="lg:col-span-5 surface-card rounded-2xl p-6 sticky top-20">
-          <h2 className="text-lg font-bold text-[#0F1E36]">Request Service Booking</h2>
-          <p className="mt-1 text-xs text-slate-600">
+        <section aria-labelledby="booking-heading" className="lg:col-span-5 surface-card rounded-2xl p-6 sticky top-20">
+          <h2 id="booking-heading" ref={heading} tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-[#0F1E36]">
+            {review ? 'Review Booking' : 'Request Service Booking'}
+          </h2>
+          {review && (
+            <div className="mt-5 space-y-4" aria-busy={bookingMutation.isPending}>
+              <dl className="space-y-3 text-sm text-[#0F1E36]">
+                {[
+                  ['Vendor', review.businessName],
+                  ['Service category', review.category],
+                  ['Problem description', review.problemDescription],
+                  ['Booking date', formatShortDate(new Date(`${review.scheduledDate}T12:00:00`))],
+                  ['Time slot', review.timeSlot],
+                  ['Estimated base charge', `${formatCurrencyPKR(review.basePrice)} (${review.priceUnit})`],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-slate-600">{label}</dt>
+                    <dd className="whitespace-pre-wrap break-words font-semibold">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="text-xs text-slate-600">
+                This is a base estimate. The final charge may vary.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" disabled={bookingMutation.isPending} onClick={() => setReview(null)}
+                  className="rounded-xl border border-[#D5D1C7] px-4 py-3 text-sm font-semibold text-[#1B4332] disabled:opacity-50">
+                  Edit Details
+                </button>
+                <button type="button" disabled={bookingMutation.isPending} onClick={confirmBooking}
+                  className="flex-1 rounded-xl bg-[#1B4332] px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] disabled:opacity-50">
+                  {bookingMutation.isPending ? 'Submitting Booking...' : 'Confirm Booking'}
+                </button>
+              </div>
+            </div>
+          )}
+          <p hidden={Boolean(review)} className="mt-1 text-xs text-slate-600">
             Estimated base charge:{' '}
             <strong className="font-mono text-[#0F1E36]">{formatCurrencyPKR(vendor.basePrice)}</strong> (
             {vendor.priceUnit})
           </p>
 
-          <form onSubmit={handleBook} className="mt-5 space-y-4">
+          <form hidden={Boolean(review)} onSubmit={handleReview} className="mt-5 space-y-4">
             {formError && <ErrorBanner message={formError} />}
 
             <div>
@@ -225,12 +407,22 @@ export function VendorDetailPage() {
                 id="booking-date"
                 type="date"
                 required
+                min={today}
+                disabled={!workingDays.length}
+                onFocus={() => setNow(new Date())}
+                aria-invalid={Boolean(dateError)}
+                aria-describedby={dateError ? 'booking-date-error booking-days' : 'booking-days'}
                 value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
+                onChange={(e) => setSelection({ vendorId: vendor._id, date: e.target.value })}
                 className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
               />
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Available days: {vendor.availability.days.join(', ')}
+              {dateError && (
+                <p id="booking-date-error" role="alert" className="mt-1.5 text-xs text-red-700">
+                  {dateError}
+                </p>
+              )}
+              <p id="booking-days" className="mt-1.5 text-[11px] text-slate-500">
+                Available days: {daysLabel}
               </p>
             </div>
 
@@ -242,31 +434,39 @@ export function VendorDetailPage() {
                 <Clock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                 <select
                   id="booking-slot"
+                  disabled={!slots.length}
+                  aria-describedby={slotError ? 'booking-slot-error' : undefined}
                   value={timeSlot}
-                  onChange={(e) => setTimeSlot(e.target.value)}
+                  onChange={(e) => setSelectedSlot(e.target.value)}
                   className="w-full rounded-xl border border-[#D5D1C7] bg-white pl-10 pr-3.5 py-2.5 text-sm text-[#0F1E36]"
                 >
-                  {TIME_SLOTS.map((slot) => (
+                  {!slots.length && <option value="">No available slots</option>}
+                  {slots.map((slot) => (
                     <option key={slot} value={slot}>
                       {slot}
                     </option>
                   ))}
                 </select>
               </div>
+              {slotError && (
+                <p id="booking-slot-error" role="alert" className="mt-1.5 text-xs text-red-700">
+                  {slotError}
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={!vendor.availability.isAvailable || bookingMutation.isPending}
+              disabled={!timeSlot || bookingMutation.isPending}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] disabled:opacity-50 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               <span>
-                {!vendor.availability.isAvailable
+                {!availability?.isAvailable || !workingDays.length
                   ? 'Provider Currently Unavailable'
                   : bookingMutation.isPending
                   ? 'Submitting Booking...'
-                  : 'Confirm Service Booking'}
+                  : 'Review Booking'}
               </span>
             </button>
           </form>
