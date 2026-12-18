@@ -1,5 +1,5 @@
 import { ThinkingLevel, Type } from '@google/genai';
-import { getGeminiClient, GEMINI_MODEL } from '../config/gemini';
+import { getGeminiClient, GEMINI_MODEL, GEMINI_SUPPORT_MODEL } from '../config/gemini';
 import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_PRIORITIES,
@@ -20,11 +20,23 @@ import { detectHumanHandoffRequest, type ChatwootChannelType } from './chatwootH
 
 async function withAiTimeout<T>(promise: Promise<T>, timeoutMs = 9000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const guardedPromise = promise.catch((err) => {
+    // Prevent unhandledRejection if the underlying SDK call fails after timeout fires
+    if (timedOut) {
+      return undefined as T;
+    }
+    throw err;
+  });
+
   try {
     return await Promise.race([
-      promise,
+      guardedPromise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('AI request timed out')), timeoutMs);
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error('AI request timed out'));
+        }, timeoutMs);
       }),
     ]);
   } finally {
@@ -559,6 +571,11 @@ export interface CustomerSupportTurn {
   text: string;
 }
 
+export interface CustomerSupportUserContext {
+  role: 'resident' | 'vendor' | 'admin';
+  firstName?: string;
+}
+
 export interface CustomerSupportReplyResult {
   reply: string;
   intent: string;
@@ -567,9 +584,95 @@ export interface CustomerSupportReplyResult {
   handoffReason: string;
   aiSource: 'gemini' | 'handoff';
   aiError?: string;
+  aiErrorStatus?: number;
+  retryable?: boolean;
 }
 
+export function classifyGeminiSupportError(rawErr: string): {
+  statusCode: number;
+  message: string;
+  retryable: boolean;
+} {
+  const normalized = rawErr.toLowerCase();
+
+  if (normalized.includes('gemini_api_key is not configured')) {
+    return {
+      statusCode: 503,
+      message: 'The AI assistant is not configured right now. Please talk to human support.',
+      retryable: false,
+    };
+  }
+
+  if (
+    normalized.includes('api_key_invalid') ||
+    normalized.includes('permission_denied') ||
+    normalized.includes('403')
+  ) {
+    return {
+      statusCode: 503,
+      message: 'The AI assistant is temporarily unavailable. Please talk to human support.',
+      retryable: false,
+    };
+  }
+
+  if (normalized.includes('429') || normalized.includes('resource_exhausted') || normalized.includes('quota')) {
+    return {
+      statusCode: 429,
+      message: 'The AI assistant is temporarily busy due to usage limits. Please retry shortly or talk to human support.',
+      retryable: true,
+    };
+  }
+
+  if (normalized.includes('timed out') || normalized.includes('timeout')) {
+    return {
+      statusCode: 504,
+      message: 'The AI assistant took too long to respond. Please retry or talk to human support.',
+      retryable: true,
+    };
+  }
+
+  if (normalized.includes('503') || normalized.includes('unavailable') || normalized.includes('overloaded')) {
+    return {
+      statusCode: 503,
+      message: 'The AI service is momentarily busy due to high demand. Please retry in a moment or talk to human support.',
+      retryable: true,
+    };
+  }
+
+  if (normalized.includes('404') || normalized.includes('not_found')) {
+    return {
+      statusCode: 502,
+      message: 'The configured AI model is currently unavailable. Please talk to human support.',
+      retryable: false,
+    };
+  }
+
+  return {
+    statusCode: 502,
+    message: 'AI assistant request failed. Please retry or talk to human support.',
+    retryable: true,
+  };
+}
+
+function parseJsonSupportPayload(rawText: string): Partial<CustomerSupportReplyResult> {
+  const trimmed = rawText.trim();
+  if (!trimmed) return {};
+  const stripped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(stripped) as Partial<CustomerSupportReplyResult>;
+}
+
+const PUBLIC_CONTEXT_TTL_MS = 60_000;
+let cachedPublicContext: { data: Record<string, unknown>; expiresAt: number } | null = null;
+
 async function loadPublicSocietyContext(): Promise<Record<string, unknown>> {
+  const now = Date.now();
+  if (cachedPublicContext && cachedPublicContext.expiresAt > now) {
+    return cachedPublicContext.data;
+  }
+
   const [society, categories, vendors, departments, doctors, tutors, gyms] = await Promise.all([
     Society.findOne({ isActive: true }).select('name address city blocks').lean(),
     ServiceCategory.find({ isActive: true }).select('name description').lean(),
@@ -585,7 +688,7 @@ async function loadPublicSocietyContext(): Promise<Record<string, unknown>> {
     GymClass.find({ isActive: true }).select('gymName className timings membershipDetails facilities').limit(8).lean(),
   ]);
 
-  return {
+  const context = {
     society: society
       ? {
           name: society.name,
@@ -643,8 +746,16 @@ async function loadPublicSocietyContext(): Promise<Record<string, unknown>> {
         'Residents file issues under Resident Portal -> Complaints with optional photo evidence. Our system automatically routes urgent safety hazards (sparks, fire, gas leaks, flooding) as Critical priority.',
       notifications:
         'Automated email notifications via Brevo are ON by default and can be toggled ON/OFF inside Resident Profile, Vendor Profile, or Admin Settings.',
+      vendorPortal:
+        'Vendors sign in to the Vendor Portal to manage incoming service bookings (Accept, Start Progress, Complete), update availability schedules, adjust pricing, and manage email notification preferences.',
     },
   };
+
+  cachedPublicContext = {
+    data: context,
+    expiresAt: now + PUBLIC_CONTEXT_TTL_MS,
+  };
+  return context;
 }
 
 export async function generateCustomerSupportReply(params: {
@@ -652,6 +763,7 @@ export async function generateCustomerSupportReply(params: {
   channel: ChatwootChannelType;
   hasAttachmentsOnly?: boolean;
   recentHistory?: CustomerSupportTurn[];
+  userContext?: CustomerSupportUserContext;
 }): Promise<CustomerSupportReplyResult> {
   const userMessage = params.message.trim();
 
@@ -696,27 +808,35 @@ export async function generateCustomerSupportReply(params: {
 
   const ai = getGeminiClient();
   if (!ai) {
+    const classified = classifyGeminiSupportError('GEMINI_API_KEY is not configured on the server.');
     return {
       reply:
-        'Our automated AI support assistant is currently offline. I am transferring you to a SmartSociety support representative who will assist you shortly.',
+        'Our automated AI support assistant is currently offline. Please click "Talk to Human Support" to chat directly with our SmartSociety team.',
       intent: 'ai_unavailable',
       confidence: 0,
       needsHumanHandoff: true,
       handoffReason: 'GEMINI_API_KEY is not configured.',
       aiSource: 'handoff',
-      aiError: 'GEMINI_API_KEY is not configured on the server.',
+      aiError: classified.message,
+      aiErrorStatus: classified.statusCode,
+      retryable: classified.retryable,
     };
   }
 
   try {
     const publicContext = await loadPublicSocietyContext();
     const historyTranscript = (params.recentHistory || [])
-      .slice(-6)
+      .slice(-8)
       .map((turn) => `${turn.role === 'user' ? 'Customer' : 'Assistant'}: ${turn.text}`)
       .join('\n');
 
+    const userIdentityLine = params.userContext
+      ? `Signed-in Portal Role: ${params.userContext.role}${params.userContext.firstName ? ` (First name: ${params.userContext.firstName})` : ''}`
+      : 'Signed-in Portal Role: guest visitor (not signed in)';
+
     const prompt = [
       `Channel: ${params.channel}`,
+      userIdentityLine,
       `Authorized SmartSociety Public Context:\n${JSON.stringify(publicContext)}`,
       historyTranscript ? `Recent Conversation History:\n${historyTranscript}` : '',
       `Latest Customer Message:\n"${userMessage}"`,
@@ -724,16 +844,23 @@ export async function generateCustomerSupportReply(params: {
       .filter(Boolean)
       .join('\n\n');
 
-    const runGeminiCall = () =>
+    const supportModel = GEMINI_SUPPORT_MODEL;
+    const supportThinkingLevel =
+      supportModel === 'gemini-helium' || supportModel === 'gemini-3.5-flash-lite'
+        ? ThinkingLevel.MINIMAL
+        : ThinkingLevel.LOW;
+
+    const runGeminiCall = (timeoutMs: number) =>
       withAiTimeout(
         ai.models.generateContent({
-          model: GEMINI_MODEL,
+          model: supportModel,
           contents: prompt,
           config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            thinkingConfig: { thinkingLevel: supportThinkingLevel },
             systemInstruction: [
               'You are SmartSociety AI Support, the official virtual assistant for Oakridge Residences (SmartSociety).',
               'Answer questions politely, concisely (2-4 short sentences max), and conversationally using ONLY the provided Authorized SmartSociety Public Context.',
+              'Tailor portal guidance to the Signed-in Portal Role when provided: guide residents to Resident Portal features (booking services, submitting complaints, viewing directory), guide vendors to Vendor Portal features (managing assigned bookings, availability schedule, pricing, notifications), and invite guests to sign in when an action requires an account.',
               'Help visitors, residents, and vendors with society info, residential blocks, verified service categories & vendors, pricing/availability, doctors, tutors, gyms, how to book services, how to file complaints, and how to manage notification/password settings.',
               'STRICT PRIVACY RULES: Never invent or disclose private resident names, unit numbers, phone numbers, email addresses, private booking statuses, private complaint records, internal admin analytics, or system secrets. If a customer asks for personal account-specific status lookups (e.g., their specific unit bill, exact booking confirmation status, or private dispute), explain that account-specific lookups require portal sign-in or a human support agent, and set needsHumanHandoff=true.',
               'Set needsHumanHandoff=true whenever confidence < 0.6, the customer wants a human agent, the request is an emergency, or you cannot reliably answer from the authorized context.',
@@ -749,7 +876,7 @@ export async function generateCustomerSupportReply(params: {
                 },
                 intent: {
                   type: Type.STRING,
-                  description: 'Short intent label such as services, booking_help, complaint_help, directory, account_help, human_handoff, general.',
+                  description: 'Short intent label such as services, booking_help, complaint_help, vendor_help, directory, account_help, human_handoff, general.',
                 },
                 confidence: {
                   type: Type.NUMBER,
@@ -768,23 +895,23 @@ export async function generateCustomerSupportReply(params: {
             },
           },
         }),
-        25000
+        timeoutMs
       );
 
     let response;
     try {
-      response = await runGeminiCall();
+      response = await runGeminiCall(16000);
     } catch (firstErr) {
       const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
       if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429')) {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-        response = await runGeminiCall();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        response = await runGeminiCall(12000);
       } else {
         throw firstErr;
       }
     }
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<CustomerSupportReplyResult>;
+    const parsed = parseJsonSupportPayload(response.text ?? '{}');
     const confidence =
       typeof parsed.confidence === 'number' && !Number.isNaN(parsed.confidence)
         ? Math.max(0, Math.min(1, parsed.confidence))
@@ -796,7 +923,7 @@ export async function generateCustomerSupportReply(params: {
     if (!rawReply) {
       return {
         reply:
-          'I want to make sure you get accurate help—let me transfer this conversation to a SmartSociety support representative.',
+          'I want to make sure you get accurate help—please click "Talk to Human Support" so a SmartSociety team member can assist you directly.',
         intent: 'low_confidence_handoff',
         confidence: 0,
         needsHumanHandoff: true,
@@ -818,21 +945,18 @@ export async function generateCustomerSupportReply(params: {
   } catch (err) {
     const rawErr = err instanceof Error ? err.message : 'Gemini API request failed';
     console.error('Gemini customer support reply error:', rawErr);
-    const friendlyErr =
-      rawErr.includes('503') || rawErr.includes('UNAVAILABLE')
-        ? 'The AI service is momentarily busy due to high demand. Please retry in a moment.'
-        : rawErr.includes('timed out')
-        ? 'The AI request timed out. Please retry in a moment.'
-        : 'AI assistant request failed.';
+    const classified = classifyGeminiSupportError(rawErr);
     return {
       reply:
-        'I am having trouble completing that request right now. I am connecting you with a SmartSociety human representative so we can help you promptly.',
+        'I am having trouble completing that request right now. Please click "Talk to Human Support" to connect with a SmartSociety representative.',
       intent: 'ai_error_handoff',
       confidence: 0,
       needsHumanHandoff: true,
       handoffReason: 'Gemini API request failed or timed out.',
       aiSource: 'handoff',
-      aiError: friendlyErr,
+      aiError: classified.message,
+      aiErrorStatus: classified.statusCode,
+      retryable: classified.retryable,
     };
   }
 }

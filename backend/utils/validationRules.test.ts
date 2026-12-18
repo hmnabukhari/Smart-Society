@@ -24,10 +24,12 @@ import {
 } from '../services/chatwootHelpers';
 import {
   createChatwootWebhookHandler,
+  createWebsiteAssistantHandler,
   type RawBodyRequest,
   type WebhookLogRecord,
 } from '../controllers/chatwootController';
-import type { Response } from 'express';
+import { classifyGeminiSupportError } from '../services/aiService';
+import type { Request, Response } from 'express';
 
 test('detectEmergencyComplaint flags electrical sparks and safety hazards', () => {
   const spark = detectEmergencyComplaint('Breaker box issue', 'There are sparks coming from the electricity box.');
@@ -569,4 +571,170 @@ test('handleChatwootWebhook enforces query-token/HMAC auth, account/inbox valida
     assert.match(String(webhookLog.reason), /Simulated async failure/);
   }
 });
+
+test('classifyGeminiSupportError maps timeout, quota, missing key, and auth errors cleanly', () => {
+  const timeout = classifyGeminiSupportError('AI request timed out');
+  assert.equal(timeout.statusCode, 504);
+  assert.equal(timeout.retryable, true);
+
+  const quota = classifyGeminiSupportError('429 RESOURCE_EXHAUSTED');
+  assert.equal(quota.statusCode, 429);
+  assert.equal(quota.retryable, true);
+
+  const missingKey = classifyGeminiSupportError('GEMINI_API_KEY is not configured on the server.');
+  assert.equal(missingKey.statusCode, 503);
+  assert.equal(missingKey.retryable, false);
+
+  const invalidKey = classifyGeminiSupportError('403 PERMISSION_DENIED API_KEY_INVALID');
+  assert.equal(invalidKey.statusCode, 503);
+  assert.equal(invalidKey.retryable, false);
+
+  const modelMissing = classifyGeminiSupportError('404 NOT_FOUND');
+  assert.equal(modelMissing.statusCode, 502);
+  assert.equal(modelMissing.retryable, false);
+
+  const busy = classifyGeminiSupportError('503 UNAVAILABLE');
+  assert.equal(busy.statusCode, 503);
+  assert.equal(busy.retryable, true);
+});
+
+test('createWebsiteAssistantHandler preserves resident/vendor context, history, and graceful error escalation', async () => {
+  // 1. Authenticated resident -> loads stored history, sends role context, persists new turn
+  {
+    let capturedRole = '';
+    let capturedFirstName = '';
+    let capturedHistoryLen = 0;
+    let savedTurns = 0;
+    let savedRole = '';
+
+    const handler = createWebsiteAssistantHandler({
+      isDbConnected: () => true,
+      extractUserId: () => '507f1f77bcf86cd799439011',
+      findUserSummary: async () => ({ fullName: 'Ayesha Khan', role: 'resident' }),
+      findSession: async () => ({
+        recentHistory: [
+          { role: 'user', text: 'What plumbing vendors exist?' },
+          { role: 'assistant', text: 'Top Pro Plumbing is available.' },
+        ],
+        handoffActive: false,
+        handoffReason: '',
+      }),
+      saveSession: async (params) => {
+        savedRole = params.userRole;
+        savedTurns = params.recentHistory.length;
+      },
+      generateReply: async (params) => {
+        capturedRole = params.userContext?.role || '';
+        capturedFirstName = params.userContext?.firstName || '';
+        capturedHistoryLen = params.recentHistory?.length || 0;
+        return {
+          reply: 'Go to Resident Portal -> Service Marketplace to book Top Pro Plumbing.',
+          intent: 'booking_help',
+          confidence: 0.94,
+          needsHumanHandoff: false,
+          handoffReason: '',
+          aiSource: 'gemini',
+        };
+      },
+    });
+
+    const ctx = createMockWebhookReqRes({ body: { message: 'How do I book them?' } });
+    await handler(ctx.req as unknown as Request, ctx.res);
+
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(capturedRole, 'resident');
+    assert.equal(capturedFirstName, 'Ayesha');
+    assert.equal(capturedHistoryLen, 2);
+    assert.equal(savedRole, 'resident');
+    assert.equal(savedTurns, 4);
+    const data = ctx.getBody().data as Record<string, unknown>;
+    assert.equal(data.roleContext, 'resident');
+    assert.equal(data.offerHumanSupport, false);
+  }
+
+  // 2. Vendor timeout error -> returns 504 with offerHumanSupport:true and does not persist error turn
+  {
+    let saveCalled = false;
+    const handler = createWebsiteAssistantHandler({
+      isDbConnected: () => true,
+      extractUserId: () => '507f1f77bcf86cd799439022',
+      findUserSummary: async () => ({ fullName: 'Bilal Electric', role: 'vendor' }),
+      findSession: async () => null,
+      saveSession: async () => {
+        saveCalled = true;
+      },
+      generateReply: async () => ({
+        reply: 'Fallback text not used on error',
+        intent: 'ai_error_handoff',
+        confidence: 0,
+        needsHumanHandoff: true,
+        handoffReason: 'Gemini API request failed or timed out.',
+        aiSource: 'handoff',
+        aiError: 'The AI assistant took too long to respond. Please retry or talk to human support.',
+        aiErrorStatus: 504,
+        retryable: true,
+      }),
+    });
+
+    const ctx = createMockWebhookReqRes({ body: { message: 'Where are my jobs?' } });
+    await handler(ctx.req as unknown as Request, ctx.res);
+
+    assert.equal(ctx.getStatus(), 504);
+    assert.equal(ctx.getBody().success, false);
+    assert.equal(ctx.getBody().offerHumanSupport, true);
+    assert.equal(ctx.getBody().retryable, true);
+    assert.equal(saveCalled, false);
+  }
+
+  // 3. Guest user -> uses sanitized client history and skips DB session persistence
+  {
+    let saveCalled = false;
+    let receivedHistoryLen = 0;
+    const handler = createWebsiteAssistantHandler({
+      isDbConnected: () => true,
+      extractUserId: () => undefined,
+      saveSession: async () => {
+        saveCalled = true;
+      },
+      generateReply: async (params) => {
+        receivedHistoryLen = params.recentHistory?.length || 0;
+        assert.equal(params.userContext, undefined);
+        return {
+          reply: 'Our gym opens from 6 AM to 10 PM.',
+          intent: 'directory',
+          confidence: 0.9,
+          needsHumanHandoff: false,
+          handoffReason: '',
+          aiSource: 'gemini',
+        };
+      },
+    });
+
+    const ctx = createMockWebhookReqRes({
+      body: {
+        message: 'And on weekends?',
+        history: [{ role: 'user', text: 'What are gym hours?' }],
+      },
+    });
+    await handler(ctx.req as unknown as Request, ctx.res);
+
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(receivedHistoryLen, 1);
+    assert.equal(saveCalled, false);
+    const data = ctx.getBody().data as Record<string, unknown>;
+    assert.equal(data.roleContext, 'guest');
+  }
+
+  // 4. DB disconnected -> 503 with offerHumanSupport:true
+  {
+    const handler = createWebsiteAssistantHandler({
+      isDbConnected: () => false,
+    });
+    const ctx = createMockWebhookReqRes({ body: { message: 'Hello' } });
+    await handler(ctx.req as unknown as Request, ctx.res);
+    assert.equal(ctx.getStatus(), 503);
+    assert.equal(ctx.getBody().offerHumanSupport, true);
+  }
+});
+
 

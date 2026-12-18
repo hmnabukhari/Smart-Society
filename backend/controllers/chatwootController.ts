@@ -4,7 +4,13 @@ import type { Request, Response } from 'express';
 import { getJwtSecret, type JwtPayload } from '../middleware/authMiddleware';
 import { ChatwootWebhookEvent } from '../models/ChatwootWebhookEvent';
 import { ChatwootConversationState } from '../models/ChatwootConversationState';
-import { generateCustomerSupportReply } from '../services/aiService';
+import { SupportChatSession } from '../models/SupportChatSession';
+import { User, type UserRole } from '../models/User';
+import {
+  generateCustomerSupportReply,
+  type CustomerSupportTurn,
+  type CustomerSupportUserContext,
+} from '../services/aiService';
 import {
   buildChatwootEventKey,
   classifyChatwootWebhookEvent,
@@ -48,26 +54,9 @@ export async function getWidgetConfig(req: Request, res: Response): Promise<void
   });
 }
 
-export async function handleWebsiteAssistantMessage(req: Request, res: Response): Promise<void> {
-  if (mongoose.connection.readyState !== 1) {
-    res.status(503).json({
-      success: false,
-      message: 'Database is initializing. Please try again in a moment.',
-    });
-    return;
-  }
-
-  const message = String(req.body?.message || '').trim();
-  if (!message) {
-    res.status(400).json({
-      success: false,
-      message: 'Please enter a message.',
-    });
-    return;
-  }
-
-  const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
-  const recentHistory = rawHistory
+function sanitizeClientHistory(rawHistory: unknown): CustomerSupportTurn[] {
+  if (!Array.isArray(rawHistory)) return [];
+  return rawHistory
     .slice(-8)
     .filter(
       (item: unknown): item is { role: 'user' | 'assistant'; text: string } =>
@@ -84,31 +73,230 @@ export async function handleWebsiteAssistantMessage(req: Request, res: Response)
       text: item.text.trim().slice(0, 1000),
     }))
     .filter((item: { role: 'user' | 'assistant'; text: string }) => Boolean(item.text));
+}
 
-  const aiResult = await generateCustomerSupportReply({
-    message,
-    channel: 'website',
-    recentHistory,
-  });
+function getFirstName(fullName?: string): string | undefined {
+  const first = String(fullName || '').trim().split(/\s+/)[0];
+  return first ? first.slice(0, 40) : undefined;
+}
 
-  if (aiResult.aiError) {
-    res.status(502).json({
-      success: false,
-      message: aiResult.aiError,
+interface StoredSessionSnapshot {
+  recentHistory?: Array<{ role: 'user' | 'assistant'; text: string; timestamp?: Date }>;
+  handoffActive?: boolean;
+  handoffReason?: string;
+}
+
+export interface WebsiteAssistantDependencies {
+  isDbConnected: () => boolean;
+  extractUserId: (req: Request) => string | undefined;
+  findUserSummary: (userId: string) => Promise<{ fullName?: string; role?: UserRole } | null>;
+  findSession: (userId: string) => Promise<StoredSessionSnapshot | null>;
+  saveSession: (params: {
+    userId: string;
+    userRole: UserRole;
+    recentHistory: Array<{ role: 'user' | 'assistant'; text: string; timestamp: Date }>;
+    handoffActive: boolean;
+    handoffReason: string;
+  }) => Promise<unknown>;
+  generateReply: typeof generateCustomerSupportReply;
+}
+
+const defaultAssistantDeps: WebsiteAssistantDependencies = {
+  isDbConnected: () => mongoose.connection.readyState === 1,
+  extractUserId: extractOptionalUserId,
+  findUserSummary: async (userId) => {
+    if (!mongoose.isValidObjectId(userId)) return null;
+    return User.findById(userId).select('fullName role').lean<{ fullName?: string; role?: UserRole }>();
+  },
+  findSession: async (userId) => {
+    if (!mongoose.isValidObjectId(userId)) return null;
+    return SupportChatSession.findOne({ userId, channel: 'website' })
+      .select('recentHistory handoffActive handoffReason')
+      .lean<StoredSessionSnapshot>();
+  },
+  saveSession: async ({ userId, userRole, recentHistory, handoffActive, handoffReason }) => {
+    if (!mongoose.isValidObjectId(userId)) return null;
+    return SupportChatSession.findOneAndUpdate(
+      { userId, channel: 'website' },
+      {
+        $set: {
+          userRole,
+          recentHistory,
+          handoffActive,
+          handoffReason,
+          lastMessageAt: new Date(),
+        },
+      },
+      { upsert: true, returnDocument: 'after' }
+    );
+  },
+  generateReply: generateCustomerSupportReply,
+};
+
+export async function getWebsiteAssistantHistory(req: Request, res: Response): Promise<void> {
+  const userId = extractOptionalUserId(req);
+  if (!userId || mongoose.connection.readyState !== 1 || !mongoose.isValidObjectId(userId)) {
+    res.json({
+      success: true,
+      data: { messages: [], handoffActive: false, handoffReason: '' },
     });
     return;
   }
 
-  res.json({
-    success: true,
-    data: {
-      reply: aiResult.reply,
-      intent: aiResult.intent,
-      needsHumanHandoff: aiResult.needsHumanHandoff,
-      handoffReason: aiResult.handoffReason,
-    },
-  });
+  try {
+    const session = await SupportChatSession.findOne({ userId, channel: 'website' })
+      .select('recentHistory handoffActive handoffReason')
+      .lean<StoredSessionSnapshot>();
+
+    res.json({
+      success: true,
+      data: {
+        messages: (session?.recentHistory || []).slice(-12).map((turn, idx) => ({
+          id: `saved-${idx}-${turn.timestamp ? new Date(turn.timestamp).getTime() : idx}`,
+          role: turn.role,
+          text: turn.text,
+        })),
+        handoffActive: Boolean(session?.handoffActive),
+        handoffReason: session?.handoffReason || '',
+      },
+    });
+  } catch (err) {
+    console.warn('Could not load support chat history:', err instanceof Error ? err.message : err);
+    res.json({
+      success: true,
+      data: { messages: [], handoffActive: false, handoffReason: '' },
+    });
+  }
 }
+
+export async function clearWebsiteAssistantHistory(req: Request, res: Response): Promise<void> {
+  const userId = extractOptionalUserId(req);
+  if (userId && mongoose.connection.readyState === 1 && mongoose.isValidObjectId(userId)) {
+    try {
+      await SupportChatSession.deleteOne({ userId, channel: 'website' });
+    } catch (err) {
+      console.warn('Could not clear support chat history:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  res.json({ success: true });
+}
+
+export function createWebsiteAssistantHandler(
+  overrides?: Partial<WebsiteAssistantDependencies>
+): (req: Request, res: Response) => Promise<void> {
+  const deps: WebsiteAssistantDependencies = {
+    ...defaultAssistantDeps,
+    ...overrides,
+  };
+
+  return async function handleWebsiteAssistantRequest(req: Request, res: Response): Promise<void> {
+    if (!deps.isDbConnected()) {
+      res.status(503).json({
+        success: false,
+        message: 'Database is initializing. Please try again in a moment or talk to human support.',
+        offerHumanSupport: true,
+        retryable: true,
+      });
+      return;
+    }
+
+    const message = String(req.body?.message || '').trim();
+    if (!message) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter a message.',
+      });
+      return;
+    }
+
+    const clientHistory = sanitizeClientHistory(req.body?.history);
+    const userId = deps.extractUserId(req);
+    let userContext: CustomerSupportUserContext | undefined;
+    let storedHistory: CustomerSupportTurn[] = [];
+
+    if (userId) {
+      try {
+        const [userSummary, session] = await Promise.all([
+          deps.findUserSummary(userId),
+          deps.findSession(userId),
+        ]);
+        if (userSummary?.role) {
+          userContext = {
+            role: userSummary.role,
+            firstName: getFirstName(userSummary.fullName),
+          };
+        }
+        if (Array.isArray(session?.recentHistory) && session.recentHistory.length > 0) {
+          storedHistory = session.recentHistory
+            .slice(-8)
+            .map((turn) => ({ role: turn.role, text: turn.text }));
+        }
+      } catch (err) {
+        console.warn('Support assistant user context lookup failed:', err instanceof Error ? err.message : err);
+      }
+    }
+
+    const recentHistory = storedHistory.length > 0 ? storedHistory : clientHistory;
+
+    const aiResult = await deps.generateReply({
+      message,
+      channel: 'website',
+      recentHistory,
+      ...(userContext ? { userContext } : {}),
+    });
+
+    if (aiResult.aiError) {
+      res.status(aiResult.aiErrorStatus || 502).json({
+        success: false,
+        message: aiResult.aiError,
+        offerHumanSupport: true,
+        retryable: aiResult.retryable !== false,
+      });
+      return;
+    }
+
+    if (userId && userContext?.role) {
+      const now = new Date();
+      const updatedTurns = [
+        ...recentHistory.map((turn) => ({
+          role: turn.role,
+          text: turn.text.slice(0, 2000),
+          timestamp: now,
+        })),
+        { role: 'user' as const, text: message.slice(0, 2000), timestamp: now },
+        { role: 'assistant' as const, text: aiResult.reply.slice(0, 2000), timestamp: new Date() },
+      ].slice(-12);
+
+      try {
+        await deps.saveSession({
+          userId,
+          userRole: userContext.role,
+          recentHistory: updatedTurns,
+          handoffActive: Boolean(aiResult.needsHumanHandoff),
+          handoffReason: aiResult.handoffReason || '',
+        });
+      } catch (err) {
+        console.warn('Could not persist support chat history:', err instanceof Error ? err.message : err);
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        reply: aiResult.reply,
+        intent: aiResult.intent,
+        needsHumanHandoff: aiResult.needsHumanHandoff,
+        handoffReason: aiResult.handoffReason,
+        offerHumanSupport: Boolean(aiResult.needsHumanHandoff),
+        aiSource: aiResult.aiSource,
+        roleContext: userContext?.role || 'guest',
+      },
+    });
+  };
+}
+
+export const handleWebsiteAssistantMessage = createWebsiteAssistantHandler();
 
 function isDuplicateKeyError(err: unknown): boolean {
   return Boolean(

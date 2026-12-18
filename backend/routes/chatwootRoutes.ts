@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import {
+  clearWebsiteAssistantHistory,
+  getWebsiteAssistantHistory,
   getWidgetConfig,
   handleChatwootWebhook,
   handleWebsiteAssistantMessage,
@@ -13,7 +15,11 @@ const router = Router();
 // Public non-secret website widget config (optional authenticated HMAC identity hash)
 router.get('/widget-config', getWidgetConfig);
 
-// Fallback website Gemini AI support endpoint used when external Chatwoot tokens are not yet set
+// Hybrid Gemini AI website assistant history (strictly scoped to verified signed-in user)
+router.get('/assistant/history', getWebsiteAssistantHistory);
+router.delete('/assistant/history', clearWebsiteAssistantHistory);
+
+// Hybrid website Gemini AI support endpoint (no dependency on Chatwoot paid API)
 router.post(
   '/assistant',
   aiLimiter,
@@ -29,7 +35,8 @@ router.post(
   handleWebsiteAssistantMessage
 );
 
-// Dedicated Chatwoot webhook endpoint (signature-verified in controller)
+// Dedicated Chatwoot webhook endpoint (preserved for future self-hosted Chatwoot or WhatsApp integration)
 router.post('/webhook', handleChatwootWebhook);
 
 export default router;
+
