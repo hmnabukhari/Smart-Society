@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, CheckCircle2, Clock, Mail, Phone, Star, Wrench } from 'lucide-react';
@@ -16,13 +16,36 @@ interface VendorDetail extends VendorItem {
   }>;
 }
 
-const TIME_SLOTS = [
-  '09:00 - 11:00',
-  '11:00 - 13:00',
-  '14:00 - 16:00',
-  '16:00 - 18:00',
-  '18:00 - 20:00',
-];
+const SLOT_MINUTES = 120;
+
+function parseTime(value: string | undefined) {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+function formatTime(minutes: number) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function bookingSlots(availability: VendorItem['availability'] | undefined, date: string, now: Date) {
+  const slots: string[] = [];
+  const start = parseTime(availability?.startHour);
+  const end = parseTime(availability?.endHour);
+  if (start === null || end === null || start >= end) {
+    return { slots, error: 'This provider’s working hours are missing or invalid.' };
+  }
+  if (end - start < SLOT_MINUTES) {
+    return { slots, error: 'No two-hour slot fits within this provider’s working hours.' };
+  }
+
+  const currentMinute = date === localCalendarDate(now) ? now.getHours() * 60 + now.getMinutes() : -1;
+  for (let minute = start; minute + SLOT_MINUTES <= end; minute += SLOT_MINUTES) {
+    if (minute <= currentMinute) continue;
+    slots.push(`${formatTime(minute)} - ${formatTime(minute + SLOT_MINUTES)}`);
+  }
+  return { slots, error: slots.length ? '' : 'No slots remain today. Choose another working day.' };
+}
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -65,10 +88,11 @@ export function VendorDetailPage() {
     aiDetectedCategory?: string;
   };
 
-  const [today, setToday] = useState(() => localCalendarDate());
+  const [now, setNow] = useState(() => new Date());
+  const today = localCalendarDate(now);
   const [problemDescription, setProblemDescription] = useState(navState.problemDescription || '');
   const [selection, setSelection] = useState<{ vendorId: string; date: string }>();
-  const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[0]);
+  const [selectedSlot, setSelectedSlot] = useState('');
   const [formError, setFormError] = useState('');
 
   const { data: vendor, isLoading, isError } = useQuery<VendorDetail>({
@@ -89,6 +113,25 @@ export function VendorDetailPage() {
     ? selection.date
     : nextWorkingDate(today, workingDays);
   const dateError = bookingDateError(scheduledDate, today, workingDays);
+  const { slots, error: slotError } = dateError || !availability?.isAvailable
+    ? { slots: [], error: '' }
+    : bookingSlots(availability, scheduledDate, now);
+  const timeSlot = slots.includes(selectedSlot) ? selectedSlot : slots[0] ?? '';
+
+  useEffect(() => {
+    setSelectedSlot('');
+  }, [id, scheduledDate]);
+
+  // Refresh at the next local minute boundary and after returning to the tab.
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    const timer = window.setTimeout(refresh, 60_000 - Date.now() % 60_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [now]);
 
   const bookingMutation = useMutation({
     mutationFn: async () => {
@@ -119,9 +162,13 @@ export function VendorDetailPage() {
       return;
     }
     // The form may have been left open overnight.
-    const currentDate = localCalendarDate();
-    setToday(currentDate);
-    if (!availability?.isAvailable || bookingDateError(scheduledDate, currentDate, workingDays)) {
+    const current = new Date();
+    setNow(current);
+    if (!availability?.isAvailable || bookingDateError(scheduledDate, localCalendarDate(current), workingDays)) {
+      return;
+    }
+    if (!bookingSlots(availability, scheduledDate, current).slots.includes(timeSlot)) {
+      setFormError('That time slot is no longer available. Please review your booking time.');
       return;
     }
     bookingMutation.mutate();
@@ -272,7 +319,7 @@ export function VendorDetailPage() {
                 required
                 min={today}
                 disabled={!workingDays.length}
-                onFocus={() => setToday(localCalendarDate())}
+                onFocus={() => setNow(new Date())}
                 aria-invalid={Boolean(dateError)}
                 aria-describedby={dateError ? 'booking-date-error booking-days' : 'booking-days'}
                 value={scheduledDate}
@@ -297,22 +344,30 @@ export function VendorDetailPage() {
                 <Clock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                 <select
                   id="booking-slot"
+                  disabled={!slots.length}
+                  aria-describedby={slotError ? 'booking-slot-error' : undefined}
                   value={timeSlot}
-                  onChange={(e) => setTimeSlot(e.target.value)}
+                  onChange={(e) => setSelectedSlot(e.target.value)}
                   className="w-full rounded-xl border border-[#D5D1C7] bg-white pl-10 pr-3.5 py-2.5 text-sm text-[#0F1E36]"
                 >
-                  {TIME_SLOTS.map((slot) => (
+                  {!slots.length && <option value="">No available slots</option>}
+                  {slots.map((slot) => (
                     <option key={slot} value={slot}>
                       {slot}
                     </option>
                   ))}
                 </select>
               </div>
+              {slotError && (
+                <p id="booking-slot-error" role="alert" className="mt-1.5 text-xs text-red-700">
+                  {slotError}
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={!availability?.isAvailable || Boolean(dateError) || bookingMutation.isPending}
+              disabled={!timeSlot || bookingMutation.isPending}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] disabled:opacity-50 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
