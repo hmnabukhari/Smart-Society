@@ -26,6 +26,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { ErrorBanner, LoadingState, StatCard } from '../../components/common/CommonUI';
 
 interface AdminAnalytics {
@@ -56,11 +57,28 @@ const TOOLTIP_STYLE = {
   boxShadow: '0 10px 25px -5px rgba(15, 30, 54, 0.35)',
 };
 
+// Mount protected queries and local edits only for a verified administrator.
+export function AdminScope({ page: Page }: { page: React.ComponentType<{ scope: string }> }) {
+  const { loading, user, society, resident } = useAuth();
+  if (loading) return <LoadingState rows={4} />;
+  if (user?.role !== 'admin' || resident || user.residentId != null || user.vendorId != null ||
+      society?._id !== user.societyId ||
+      ![user._id, user.societyId].every(id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id))) {
+    return <ErrorBanner message="Unable to verify your administrator account and society. Please sign in again." />;
+  }
+  const scope = `admin:${user._id}:${user.societyId}`;
+  return <Page key={scope} scope={scope} />;
+}
+
 export function AdminDashboard() {
+  return <AdminScope page={Dashboard} />;
+}
+
+function Dashboard({ scope }: { scope: string }) {
   const { data, isLoading, isError } = useQuery<AdminAnalytics>({
-    queryKey: ['admin-analytics'],
-    queryFn: async () => {
-      const res = await api.get('/analytics/admin');
+    queryKey: ['admin-analytics', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/analytics/admin', { signal });
       return res.data.data;
     },
   });

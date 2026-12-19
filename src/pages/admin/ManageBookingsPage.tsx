@@ -5,26 +5,39 @@ import { api, type BookingItem } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { ErrorBanner, LoadingState, StatusBadge } from '../../components/common/CommonUI';
 import { formatCurrencyPKR } from '../../utils/formatters';
+import { AdminScope } from './AdminDashboard';
 
 export function ManageBookingsPage() {
+  return <AdminScope page={Bookings} />;
+}
+
+function Bookings({ scope }: { scope: string }) {
   const queryClient = useQueryClient();
 
   const { data: bookings = [], isLoading, isError } = useQuery<BookingItem[]>({
-    queryKey: ['admin-bookings'],
-    queryFn: async () => {
-      const res = await api.get('/bookings');
+    queryKey: ['admin-bookings', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/bookings', { signal });
       return res.data.data;
     },
   });
 
+  // Navigation retains this object. A new session recreates it even for the same ID.
+  const currentQuery = () => queryClient.getQueryCache().find({ queryKey: ['admin-bookings', scope] });
   const statusMutation = useMutation({
+    retry: false,
+    networkMode: 'always',
+    onMutate: currentQuery,
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
       const res = await api.patch(`/bookings/${id}/status`, { status });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-bookings'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-analytics'] });
+    onSuccess: async (_, __, owner) => {
+      if (!owner || currentQuery() !== owner) return;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-bookings', scope] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-analytics', scope] }),
+      ]);
     },
   });
 

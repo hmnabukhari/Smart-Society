@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ShieldAlert } from 'lucide-react';
 import { api, getApiErrorMessage, type ComplaintItem } from '../../services/api';
@@ -10,6 +10,7 @@ import {
   StatusBadge,
 } from '../../components/common/CommonUI';
 import { formatShortDate } from '../../utils/formatters';
+import { AdminScope } from './AdminDashboard';
 
 interface DepartmentItem {
   _id: string;
@@ -21,7 +22,12 @@ const COMPLAINT_STATUSES = ['Submitted', 'Under Review', 'Assigned', 'In Progres
 const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
 
 export function ManageComplaintsPage() {
+  return <AdminScope page={Complaints} />;
+}
+
+function Complaints({ scope }: { scope: string }) {
   const queryClient = useQueryClient();
+  const editor = useRef(0);
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [editing, setEditing] = useState<ComplaintItem | null>(null);
@@ -32,25 +38,37 @@ export function ManageComplaintsPage() {
   const [error, setError] = useState('');
 
   const { data: complaints = [], isLoading, isError } = useQuery<ComplaintItem[]>({
-    queryKey: ['admin-complaints', statusFilter, priorityFilter],
-    queryFn: async () => {
+    queryKey: ['admin-complaints', scope, statusFilter, priorityFilter],
+    queryFn: async ({ signal }) => {
       const params = new URLSearchParams();
       if (statusFilter) params.set('status', statusFilter);
       if (priorityFilter) params.set('priority', priorityFilter);
-      const res = await api.get(`/complaints?${params.toString()}`);
+      const res = await api.get(`/complaints?${params.toString()}`, { signal });
       return res.data.data;
     },
   });
 
   const { data: departments = [] } = useQuery<DepartmentItem[]>({
-    queryKey: ['departments'],
-    queryFn: async () => {
-      const res = await api.get('/departments');
+    queryKey: ['departments', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/departments', { signal });
       return res.data.data;
     },
   });
 
+  // Capture the original filter entry so changing filters doesn't lose invalidation.
   const updateMutation = useMutation({
+    retry: false,
+    networkMode: 'always',
+    onMutate: () => {
+      const queryKey = ['admin-complaints', scope, statusFilter, priorityFilter];
+      const owner = queryClient.getQueryCache().find({ queryKey });
+      const version = editor.current;
+      return {
+        current: () => !!owner && queryClient.getQueryCache().find({ queryKey }) === owner,
+        version,
+      };
+    },
     mutationFn: async () => {
       const res = await api.patch(`/complaints/${editing!._id}`, {
         departmentId: departmentId || null,
@@ -60,16 +78,23 @@ export function ManageComplaintsPage() {
       });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-complaints'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-analytics'] });
+    onSuccess: async (_, __, save) => {
+      if (!save?.current()) return;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-complaints', scope] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-analytics', scope] }),
+      ]);
+      if (!save.current() || editor.current !== save.version) return;
       setEditing(null);
       setError('');
     },
-    onError: (err) => setError(getApiErrorMessage(err)),
+    onError: (err, _, save) => {
+      if (save?.current() && editor.current === save.version) setError(getApiErrorMessage(err));
+    },
   });
 
   const openManage = (c: ComplaintItem) => {
+    editor.current++;
     setEditing(c);
     setDepartmentId(c.departmentId?._id || '');
     setStatus(c.status);
