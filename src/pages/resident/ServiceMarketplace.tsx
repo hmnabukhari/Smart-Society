@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -39,6 +39,10 @@ const QUICK_SYMPTOMS = [
   'Circuit breaker keeps tripping',
 ];
 
+function normalizeSearch(text: string) {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 export function ServiceMarketplace() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -51,6 +55,7 @@ export function ServiceMarketplace() {
   const [aiClassification, setAiClassification] = useState<ClassificationResponse | null>(null);
   const [rankedVendors, setRankedVendors] = useState<VendorItem[] | null>(null);
   const [aiError, setAiError] = useState('');
+  const filterVersion = useRef(0);
 
   const { data: categories = [] } = useQuery<ServiceCategoryItem[]>({
     queryKey: ['categories'],
@@ -65,26 +70,34 @@ export function ServiceMarketplace() {
     isLoading,
     isError,
   } = useQuery<VendorItem[]>({
-    queryKey: ['vendors', search, selectedCategory, maxPrice, minRating, availableOnly],
+    queryKey: ['vendors', selectedCategory, maxPrice, minRating, availableOnly],
     queryFn: async () => {
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
       if (selectedCategory) params.set('categoryId', selectedCategory);
       if (maxPrice) params.set('maxPrice', maxPrice);
       if (minRating) params.set('minRating', minRating);
       if (availableOnly) params.set('available', 'true');
-      const res = await api.get(`/vendors?${params.toString()}`);
+      const res = await api.get(params.size ? `/vendors?${params}` : '/vendors');
       return res.data.data;
     },
   });
 
+  // A late recommendation response must not undo a manual filter change or reset.
+  const clearRanking = () => {
+    filterVersion.current++;
+    setRankedVendors(null);
+  };
+
   const classifyMutation = useMutation({
     mutationFn: async (description: string) => {
+      const version = ++filterVersion.current;
       const res = await api.post('/ai/classify-service', { description });
-      return res.data.data as ClassificationResponse;
+      return { classification: res.data.data as ClassificationResponse, version };
     },
-    onSuccess: async (classification) => {
+    onSuccess: async ({ classification, version }) => {
+      if (version !== filterVersion.current) return;
       setAiError('');
+      setRankedVendors(null);
       setAiClassification(classification);
       if (classification.categoryId) {
         setSelectedCategory(classification.categoryId);
@@ -93,7 +106,7 @@ export function ServiceMarketplace() {
         categoryId: classification.categoryId,
         categoryName: classification.category,
       });
-      setRankedVendors(recRes.data.data);
+      if (version === filterVersion.current) setRankedVendors(recRes.data.data);
     },
     onError: (err) => {
       setAiError(getApiErrorMessage(err, 'Could not analyze problem description.'));
@@ -111,6 +124,8 @@ export function ServiceMarketplace() {
   };
 
   const handleConfirmOrOverrideCategory = async (categoryId: string) => {
+    clearRanking();
+    const version = filterVersion.current;
     setSelectedCategory(categoryId);
     const cat = categories.find((c) => c._id === categoryId);
     if (cat && aiClassification) {
@@ -119,11 +134,43 @@ export function ServiceMarketplace() {
         categoryId: cat._id,
         categoryName: cat.name,
       });
-      setRankedVendors(recRes.data.data);
+      if (version === filterVersion.current) setRankedVendors(recRes.data.data);
     }
   };
 
-  const displayedVendors = rankedVendors ?? vendors;
+  const resetFilters = () => {
+    setSearch('');
+    setSelectedCategory('');
+    setMaxPrice('');
+    setMinRating('');
+    setAvailableOnly(false);
+    clearRanking();
+    setAiClassification(null);
+  };
+
+  const categoryName = (vendor: VendorItem & { categoryName?: string }) =>
+    typeof vendor.categoryId === 'string'
+      ? vendor.categoryName || categories.find(c => c._id === vendor.categoryId)?.name
+      : vendor.categoryId?.name;
+
+  // GET /vendors returns all matches without pagination. Its search excludes category names.
+  const query = normalizeSearch(search);
+  const matches = query
+    ? vendors.filter(vendor =>
+        [vendor.businessName, categoryName(vendor), vendor.description].some(
+          field => field && normalizeSearch(field).includes(query)
+        )
+      )
+    : vendors;
+  // Keep recommendation order without letting it bypass the marketplace filters.
+  let displayedVendors = matches;
+  if (rankedVendors) {
+    const matchingIds = new Set(matches.map(vendor => vendor._id));
+    displayedVendors = rankedVendors.filter(vendor => matchingIds.has(vendor._id));
+  }
+  const hasFilters = Boolean(
+    search || selectedCategory || maxPrice || minRating || availableOnly || rankedVendors || aiClassification
+  );
 
   return (
     <div className="space-y-6">
@@ -226,7 +273,7 @@ export function ServiceMarketplace() {
                 <button
                   type="button"
                   onClick={() => {
-                    setRankedVendors(null);
+                    clearRanking();
                     setAiClassification(null);
                     setSelectedCategory('');
                   }}
@@ -250,10 +297,10 @@ export function ServiceMarketplace() {
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setRankedVendors(null);
+                clearRanking();
               }}
-              placeholder="Search vendors..."
-              aria-label="Search vendors"
+              placeholder="Search services..."
+              aria-label="Search vendors by name, category or description"
               className="w-full rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] pl-10 pr-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
             />
           </div>
@@ -263,7 +310,7 @@ export function ServiceMarketplace() {
             value={selectedCategory}
             onChange={(e) => {
               setSelectedCategory(e.target.value);
-              setRankedVendors(null);
+              clearRanking();
             }}
             className="rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
           >
@@ -280,7 +327,7 @@ export function ServiceMarketplace() {
             value={maxPrice}
             onChange={(e) => {
               setMaxPrice(e.target.value);
-              setRankedVendors(null);
+              clearRanking();
             }}
             className="rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
           >
@@ -296,7 +343,7 @@ export function ServiceMarketplace() {
             value={minRating}
             onChange={(e) => {
               setMinRating(e.target.value);
-              setRankedVendors(null);
+              clearRanking();
             }}
             className="rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0F1E36] focus:bg-white"
           >
@@ -312,12 +359,28 @@ export function ServiceMarketplace() {
               checked={availableOnly}
               onChange={(e) => {
                 setAvailableOnly(e.target.checked);
-                setRankedVendors(null);
+                clearRanking();
               }}
               className="h-4 w-4 rounded border-[#D5D1C7] text-[#1B4332]"
             />
             <span>Available now only</span>
           </label>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span role="status" className="text-slate-600">
+            {!isLoading && !isError && (
+              <>{displayedVendors.length} {rankedVendors ? 'recommended ' : ''}
+                {displayedVendors.length === 1 ? 'vendor' : 'vendors'}</>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={resetFilters}
+            disabled={!hasFilters}
+            className="rounded-xl px-3 py-2 font-semibold text-[#1B4332] hover:bg-[#F2F7F4] disabled:opacity-50"
+          >
+            Clear search and filters
+          </button>
         </div>
       </section>
 
@@ -328,19 +391,14 @@ export function ServiceMarketplace() {
         <ErrorBanner message="Failed to load service providers." />
       ) : displayedVendors.length === 0 ? (
         <EmptyState
-          title="No matching vendors found"
-          description="Try clearing a filter or selecting a different service category."
+          title={hasFilters ? 'No matching vendors found' : 'No vendors listed yet'}
+          description={hasFilters
+            ? 'Try a shorter search, another category or a higher price limit.'
+            : 'Service providers will appear here when they are listed.'}
           action={
-            <button
+            hasFilters && <button
               type="button"
-              onClick={() => {
-                setSearch('');
-                setSelectedCategory('');
-                setMaxPrice('');
-                setMinRating('');
-                setAvailableOnly(false);
-                setRankedVendors(null);
-              }}
+              onClick={resetFilters}
               className="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#143326]"
             >
               Reset Filters
@@ -350,10 +408,7 @@ export function ServiceMarketplace() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {displayedVendors.map((v, idx) => {
-            const catName =
-              typeof v.categoryId === 'object' && v.categoryId
-                ? v.categoryId.name
-                : (v as unknown as { categoryName?: string }).categoryName || 'Service';
+            const catName = categoryName(v) || 'Service';
 
             return (
               <article
