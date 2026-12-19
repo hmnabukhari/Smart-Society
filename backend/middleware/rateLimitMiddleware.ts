@@ -21,3 +21,15 @@ export const aiLimiter = rateLimit({
     message: 'AI request rate limit reached. Please wait a minute before trying again.',
   },
 });
+
+export const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many password reset requests. Please try again in 15 minutes.',
+  },
+});
+

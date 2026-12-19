@@ -332,6 +332,100 @@ export async function notifyPasswordChanged(params: {
   });
 }
 
+// 6b. Security-critical password reset email (ignores optional notification opt-out toggles)
+export async function sendPasswordResetEmail(params: {
+  email: string;
+  fullName: string;
+  resetUrl: string;
+  expiresInMinutes: number;
+}): Promise<{ sent: boolean; skipped?: string }> {
+  let safeUrl = '';
+  try {
+    const parsed = new URL(params.resetUrl);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      safeUrl = parsed.toString();
+    }
+  } catch {
+    safeUrl = '';
+  }
+
+  if (!safeUrl) {
+    console.warn('[Brevo] Refused to send password reset email with invalid reset URL.');
+    return { sent: false, skipped: 'invalid_reset_url' };
+  }
+
+  const recipientEmail = params.email.trim().toLowerCase();
+  const recipientName = params.fullName.trim() || 'SmartSociety Member';
+  if (!recipientEmail) {
+    return { sent: false, skipped: 'missing_recipient' };
+  }
+
+  const config = getBrevoConfig();
+  if (!config) {
+    console.info('[Brevo] Skipped password reset email (BREVO_API_KEY not set).');
+    return { sent: false, skipped: 'missing_brevo_api_key' };
+  }
+
+  const subject = 'Reset Your SmartSociety Password';
+  const htmlContent = wrapEmailLayout(
+    'Password Reset Request',
+    `<p>Hello ${escapeHtml(recipientName)},</p>
+     <p>We received a request to reset the password for your SmartSociety account. Click the button below to choose a new password:</p>
+     <p style="margin:24px 0;">
+       <a href="${escapeHtml(safeUrl)}" style="display:inline-block; background:#1B4332; color:#ffffff; text-decoration:none; font-weight:600; font-size:14px; padding:12px 22px; border-radius:10px;">
+         Reset Password
+       </a>
+     </p>
+     <p>This link will expire in <strong>${escapeHtml(params.expiresInMinutes)} minutes</strong> and can only be used once.</p>
+     <p style="word-break:break-all; font-size:12px; color:#64748b;">
+       If the button does not work, copy and paste this link into your browser:<br/>
+       ${escapeHtml(safeUrl)}
+     </p>
+     <p style="margin-top:16px;">If you did not request a password reset, you can safely ignore this email—your current password will remain unchanged.</p>`,
+    'This is an automated security email from SmartSociety.'
+  );
+  const textContent = [
+    `Hello ${recipientName},`,
+    '',
+    'We received a request to reset the password for your SmartSociety account.',
+    `Reset your password using this link (expires in ${params.expiresInMinutes} minutes and works once):`,
+    safeUrl,
+    '',
+    'If you did not request a password reset, please ignore this email.',
+  ].join('\n');
+
+  try {
+    const response = await fetch(BREVO_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': config.apiKey,
+      },
+      body: JSON.stringify({
+        sender: { name: config.senderName, email: config.senderEmail },
+        to: [{ email: recipientEmail, name: recipientName }],
+        subject,
+        htmlContent,
+        textContent,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      console.warn(`[Brevo] Password reset API returned ${response.status}: ${errorText.slice(0, 300)}`);
+      return { sent: false, skipped: `http_${response.status}` };
+    }
+
+    return { sent: true };
+  } catch (err) {
+    console.warn('[Brevo] Failed to send password reset email:', err instanceof Error ? err.message : err);
+    return { sent: false, skipped: 'network_error' };
+  }
+}
+
+
 // 7. New booking created (Vendor + Resident)
 export async function notifyBookingCreated(params: {
   societyId: string;

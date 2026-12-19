@@ -7,6 +7,8 @@ import { ChatwootWidget } from './components/common/ChatwootWidget';
 
 import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 
 import { ResidentDashboard } from './pages/resident/ResidentDashboard';
 import { ServiceMarketplace } from './pages/resident/ServiceMarketplace';
@@ -62,6 +64,8 @@ export default function App() {
             <Route path="/" element={<RootRedirect />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Resident Portal */}
             <Route element={<ProtectedRoute allowedRoles={['resident']} />}>
