@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
+import { useDirectoryMutation } from './ManageUnitsPage';
 import { FolderKanban, Plus, Trash2 } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api';
 import { ErrorBanner, LoadingState, Modal } from '../../components/common/CommonUI';
@@ -15,7 +17,10 @@ interface DeptRecord {
 }
 
 export function ManageDepartmentsPage() {
-  const queryClient = useQueryClient();
+  return <AdminScope page={Departments} />;
+}
+
+function Departments({ scope }: { scope: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -25,14 +30,14 @@ export function ManageDepartmentsPage() {
   const [error, setError] = useState('');
 
   const { data: departments = [], isLoading, isError } = useQuery<DeptRecord[]>({
-    queryKey: ['departments'],
-    queryFn: async () => {
-      const res = await api.get('/departments');
+    queryKey: ['departments', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/departments', { signal });
       return res.data.data;
     },
   });
 
-  const createMutation = useMutation({
+  const createMutation = useDirectoryMutation(scope, 'departments', 'create', {
     mutationFn: async () => {
       const res = await api.post('/departments', {
         name,
@@ -43,8 +48,7 @@ export function ManageDepartmentsPage() {
       });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['departments'] });
+    onSuccess: () => {
       setModalOpen(false);
       setName('');
       setCode('');
@@ -56,12 +60,9 @@ export function ManageDepartmentsPage() {
     onError: (err) => setError(getApiErrorMessage(err)),
   });
 
-  const deleteMutation = useMutation({
+  const deleteMutation = useDirectoryMutation<string>(scope, 'departments', 'delete', {
     mutationFn: async (id: string) => {
       await api.delete(`/departments/${id}`);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['departments'] });
     },
   });
 
@@ -76,7 +77,7 @@ export function ManageDepartmentsPage() {
         </div>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={() => { createMutation.newEditor(); setModalOpen(true); }}
           className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -105,6 +106,7 @@ export function ManageDepartmentsPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={deleteMutation.isPending}
                     onClick={() => deleteMutation.mutate(d._id)}
                     aria-label={`Delete department ${d.name}`}
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"

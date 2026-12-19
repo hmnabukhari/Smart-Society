@@ -1,31 +1,35 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
+import { useDirectoryMutation } from './ManageUnitsPage';
 import { Plus, Trash2, Wrench } from 'lucide-react';
 import { api, getApiErrorMessage, type ServiceCategoryItem } from '../../services/api';
 import { ErrorBanner, LoadingState, Modal } from '../../components/common/CommonUI';
 
 export function ManageCategoriesPage() {
-  const queryClient = useQueryClient();
+  return <AdminScope page={Categories} />;
+}
+
+function Categories({ scope }: { scope: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
 
   const { data: categories = [], isLoading, isError } = useQuery<ServiceCategoryItem[]>({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const res = await api.get('/categories');
+    queryKey: ['categories', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/categories', { signal });
       return res.data.data;
     },
   });
 
-  const createMutation = useMutation({
+  const createMutation = useDirectoryMutation(scope, 'categories', 'create', {
     mutationFn: async () => {
       const res = await api.post('/categories', { name: name.trim(), description: description.trim() });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['categories'] });
+    onSuccess: () => {
       setModalOpen(false);
       setName('');
       setDescription('');
@@ -34,12 +38,9 @@ export function ManageCategoriesPage() {
     onError: (err) => setError(getApiErrorMessage(err)),
   });
 
-  const deleteMutation = useMutation({
+  const deleteMutation = useDirectoryMutation<string>(scope, 'categories', 'delete', {
     mutationFn: async (id: string) => {
       await api.delete(`/categories/${id}`);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['categories'] });
     },
   });
 
@@ -54,7 +55,7 @@ export function ManageCategoriesPage() {
         </div>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={() => { createMutation.newEditor(); setModalOpen(true); }}
           className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -80,6 +81,7 @@ export function ManageCategoriesPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={deleteMutation.isPending}
                     onClick={() => deleteMutation.mutate(cat._id)}
                     aria-label={`Delete category ${cat.name}`}
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
