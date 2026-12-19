@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { AdminScope } from './AdminDashboard';
 import { BrainCircuit, FileText, Send, Sparkles } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api';
 import { ErrorBanner } from '../../components/common/CommonUI';
@@ -27,6 +27,43 @@ const SAMPLE_QUESTIONS = [
 ];
 
 export function AdminAiInsightsPage() {
+  return <AdminScope page={Insights} />;
+}
+
+// Keep prompts and responses local. A transport may still resolve after abort.
+function useInsightRequest() {
+  const active = useRef<AbortController | null>(null);
+  const [isPending, setPending] = useState(false);
+  useLayoutEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+  }, []);
+
+  const run = async <T,>(
+    request: (signal: AbortSignal) => Promise<T>,
+    onSuccess: (data: T) => void,
+    onError: (message: string) => void
+  ) => {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setPending(true);
+    try {
+      const data = await request(controller.signal);
+      if (active.current === controller) onSuccess(data);
+    } catch (err) {
+      if (active.current === controller) onError(getApiErrorMessage(err));
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setPending(false);
+      }
+    }
+  };
+  return { run, isPending };
+}
+
+function Insights() {
   const [summaryData, setSummaryData] = useState<SummaryResponse | null>(null);
   const [summaryError, setSummaryError] = useState('');
 
@@ -34,30 +71,32 @@ export function AdminAiInsightsPage() {
   const [queryHistory, setQueryHistory] = useState<Array<{ q: string; res: QueryResponse }>>([]);
   const [queryError, setQueryError] = useState('');
 
-  const summaryMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.post('/ai/complaint-summary', {});
+  const summaryMutation = useInsightRequest();
+  const queryMutation = useInsightRequest();
+  const generateSummary = () => summaryMutation.run(
+    async (signal) => {
+      const res = await api.post('/ai/complaint-summary', {}, { signal });
       return res.data.data as SummaryResponse;
     },
-    onSuccess: (data) => {
+    (data) => {
       setSummaryData(data);
       setSummaryError('');
     },
-    onError: (err) => setSummaryError(getApiErrorMessage(err)),
-  });
+    setSummaryError
+  );
 
-  const queryMutation = useMutation({
-    mutationFn: async (q: string) => {
-      const res = await api.post('/ai/management-query', { question: q });
+  const ask = (q: string) => queryMutation.run(
+    async (signal) => {
+      const res = await api.post('/ai/management-query', { question: q }, { signal });
       return res.data.data as QueryResponse;
     },
-    onSuccess: (data, q) => {
+    (data) => {
       setQueryHistory((prev) => [{ q, res: data }, ...prev]);
-      setQuestion('');
+      setQuestion(current => current.trim() === q ? '' : current);
       setQueryError('');
     },
-    onError: (err) => setQueryError(getApiErrorMessage(err)),
-  });
+    setQueryError
+  );
 
   const handleAsk = (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,7 +105,7 @@ export function AdminAiInsightsPage() {
       setQueryError('Please enter a management question.');
       return;
     }
-    queryMutation.mutate(question.trim());
+    void ask(question.trim());
   };
 
   return (
@@ -90,7 +129,7 @@ export function AdminAiInsightsPage() {
           <button
             type="button"
             disabled={summaryMutation.isPending}
-            onClick={() => summaryMutation.mutate()}
+            onClick={generateSummary}
             className="inline-flex items-center gap-2 rounded-xl bg-[#EBF2ED] px-5 py-2.5 text-sm font-bold text-[#0F1E36] shadow-sm hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors"
           >
             <Sparkles className="w-4 h-4 text-[#1B4332]" aria-hidden="true" />
@@ -186,7 +225,8 @@ export function AdminAiInsightsPage() {
             <button
               key={sq}
               type="button"
-              onClick={() => queryMutation.mutate(sq)}
+              disabled={queryMutation.isPending}
+              onClick={() => ask(sq)}
               className="rounded-xl border border-[#E6E4DD] bg-[#F7F6F2] px-3 py-1.5 text-xs font-medium text-[#0F1E36] hover:border-[#8FB89D] hover:bg-[#EBF2ED] text-left transition-colors"
             >
               {sq}
