@@ -43,12 +43,40 @@ function normalizeSearch(text: string) {
   return text.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+type VendorSort = 'default' | 'price-asc' | 'price-desc' | 'rating' | 'name';
+const nameOrder = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+
+function listedPrice(vendor: VendorItem) {
+  return Number.isFinite(vendor.basePrice) && vendor.basePrice >= 0 ? vendor.basePrice : null;
+}
+
+function reviewedRating({ averageRating, totalReviews }: VendorItem) {
+  return Number.isInteger(totalReviews) && totalReviews > 0 &&
+    Number.isFinite(averageRating) && averageRating > 0 && averageRating <= 5
+    ? averageRating : null;
+}
+
+function sortVendors(vendors: VendorItem[], order: VendorSort) {
+  if (order === 'default') return vendors;
+  // Stable sort retains the server's order for ties, including recommendation order.
+  const value = order === 'rating' ? reviewedRating : listedPrice;
+  return [...vendors].sort((a, b) => {
+    if (order === 'name') return nameOrder.compare(a.businessName.trim(), b.businessName.trim());
+    const left = value(a);
+    const right = value(b);
+    if (left === null) return right === null ? 0 : 1;
+    if (right === null) return -1;
+    return order === 'price-asc' ? left - right : right - left;
+  });
+}
+
 export function ServiceMarketplace() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [minRating, setMinRating] = useState('');
   const [availableOnly, setAvailableOnly] = useState(false);
+  const [sortOrder, setSortOrder] = useState<VendorSort>('default');
 
   // AI Service Classifier state
   const [problemText, setProblemText] = useState('');
@@ -144,6 +172,7 @@ export function ServiceMarketplace() {
     setMaxPrice('');
     setMinRating('');
     setAvailableOnly(false);
+    setSortOrder('default');
     clearRanking();
     setAiClassification(null);
   };
@@ -163,11 +192,13 @@ export function ServiceMarketplace() {
       )
     : vendors;
   // Keep recommendation order without letting it bypass the marketplace filters.
-  let displayedVendors = matches;
+  let filteredVendors = matches;
   if (rankedVendors) {
     const matchingIds = new Set(matches.map(vendor => vendor._id));
-    displayedVendors = rankedVendors.filter(vendor => matchingIds.has(vendor._id));
+    filteredVendors = rankedVendors.filter(vendor => matchingIds.has(vendor._id));
   }
+  const displayedVendors = sortVendors(filteredVendors, sortOrder);
+  const sortingByPrice = sortOrder === 'price-asc' || sortOrder === 'price-desc';
   const hasFilters = Boolean(
     search || selectedCategory || maxPrice || minRating || availableOnly || rankedVendors || aiClassification
   );
@@ -373,15 +404,35 @@ export function ServiceMarketplace() {
                 {displayedVendors.length === 1 ? 'vendor' : 'vendors'}</>
             )}
           </span>
+          <label className="flex w-full items-center gap-2 text-sm font-medium text-[#0F1E36] sm:ml-auto sm:w-auto">
+            Sort by
+            <select
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as VendorSort)}
+              aria-describedby={sortingByPrice ? 'marketplace-price-note' : undefined}
+              className="min-w-0 flex-1 rounded-xl border border-[#DFDDD4] bg-[#F7F6F2] px-3 py-2 text-sm focus:bg-white sm:flex-none"
+            >
+              <option value="default">Default order</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+              <option value="rating">Highest Rated</option>
+              <option value="name">Vendor Name: A–Z</option>
+            </select>
+          </label>
           <button
             type="button"
             onClick={resetFilters}
-            disabled={!hasFilters}
+            disabled={!hasFilters && sortOrder === 'default'}
             className="rounded-xl px-3 py-2 font-semibold text-[#1B4332] hover:bg-[#F2F7F4] disabled:opacity-50"
           >
             Clear search and filters
           </button>
         </div>
+        {sortingByPrice && (
+          <p id="marketplace-price-note" className="mt-2 text-xs text-slate-600">
+            Sorted by listed base price. Check each vendor’s unit before comparing costs per visit, unit or session.
+          </p>
+        )}
       </section>
 
       {/* Vendor Grid */}
@@ -409,6 +460,8 @@ export function ServiceMarketplace() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {displayedVendors.map((v, idx) => {
             const catName = categoryName(v) || 'Service';
+            const price = listedPrice(v);
+            const rating = reviewedRating(v);
 
             return (
               <article
@@ -426,7 +479,7 @@ export function ServiceMarketplace() {
                         {v.recommendationScore !== undefined && (
                           <span className="text-[#0F1E36]">
                             {' '}
-                            · #{idx + 1} Match ({v.recommendationScore}/100)
+                            · {sortOrder === 'default' && `#${idx + 1} `}Match ({v.recommendationScore}/100)
                           </span>
                         )}
                       </div>
@@ -446,7 +499,7 @@ export function ServiceMarketplace() {
                   <div className="mt-4 flex items-center gap-3 text-xs text-slate-600">
                     <span className="inline-flex items-center gap-1 font-bold text-[#0F1E36] tabular-nums">
                       <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" aria-hidden="true" />
-                      {v.averageRating.toFixed(1)} ({v.totalReviews})
+                      {rating === null ? 'Not rated' : `${rating.toFixed(1)} (${v.totalReviews})`}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{v.completedJobs} jobs completed</span>
@@ -456,9 +509,9 @@ export function ServiceMarketplace() {
                 <div className="mt-5 pt-4 border-t border-[#EFECE4] flex items-center justify-between gap-3">
                   <div>
                     <span className="text-base font-bold font-mono text-[#0F1E36] tabular-nums">
-                      {formatCurrencyPKR(v.basePrice)}
+                      {price === null ? 'Price unavailable' : formatCurrencyPKR(price)}
                     </span>
-                    <span className="block text-[11px] text-slate-500">{v.priceUnit}</span>
+                    <span className="block text-xs text-slate-600">{v.priceUnit || 'Unit unspecified'}</span>
                   </div>
 
                   <Link
