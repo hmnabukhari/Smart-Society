@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, CheckCircle2, Clock, Mail, Phone, Star, Wrench } from 'lucide-react';
-import { api, getApiErrorMessage, type VendorItem } from '../../services/api';
+import { api, type VendorItem } from '../../services/api';
 import { ErrorBanner, LoadingState, StatusBadge } from '../../components/common/CommonUI';
 import { formatCurrencyPKR, formatShortDate } from '../../utils/formatters';
 
@@ -25,6 +26,42 @@ interface BookingReview {
   problemDescription: string;
   scheduledDate: string;
   timeSlot: string;
+}
+
+interface BookingError {
+  message: string;
+  checkBookings?: boolean;
+}
+
+function bookingFailure(error: unknown): BookingError {
+  const response = isAxiosError(error) ? error.response : undefined;
+  switch (response?.status) {
+    case 409:
+      return { message: 'That slot is already booked. Choose a different time or date and review again.' };
+    case 400:
+    case 422: {
+      const message = response.data?.message;
+      const detail = typeof message === 'string' && message.trim() ? message : 'Some booking details are invalid.';
+      return { message: `${detail} Check your details before reviewing again.` };
+    }
+    case 401:
+      return { message: 'Your session has expired. Sign in again to book this service.' };
+    case 403:
+      return { message: 'Please use an active resident account to book this service.' };
+    case 404:
+      return { message: 'This provider is no longer available. Choose another provider in the marketplace.' };
+    case 429:
+      return { message: 'Too many requests. Please wait a moment before reviewing again.' };
+  }
+
+  // The server may have saved the booking before the response failed.
+  const reason = isAxiosError(error) && (!response || response.status === 408)
+    ? 'A connection problem prevented confirmation.'
+    : 'The server did not confirm your booking.';
+  return {
+    message: `${reason} Your booking may already exist. Check My Bookings before trying again.`,
+    checkBookings: true,
+  };
 }
 
 const SLOT_MINUTES = 120;
@@ -104,7 +141,7 @@ export function VendorDetailPage() {
   const [problemDescription, setProblemDescription] = useState(navState.problemDescription || '');
   const [selection, setSelection] = useState<{ vendorId: string; date: string }>();
   const [selectedSlot, setSelectedSlot] = useState('');
-  const [formError, setFormError] = useState('');
+  const [formError, setFormError] = useState<BookingError | null>(null);
   const [review, setReview] = useState<BookingReview | null>(null);
   const submitting = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -117,6 +154,7 @@ export function VendorDetailPage() {
 
   useEffect(() => {
     setReview(null);
+    setFormError(null);
   }, [id]);
 
   const { data: vendor, isLoading, isError } = useQuery<VendorDetail>({
@@ -158,6 +196,8 @@ export function VendorDetailPage() {
   }, [now]);
 
   const bookingMutation = useMutation({
+    retry: false,
+    networkMode: 'always', // Do not queue a time-sensitive booking for automatic submission on reconnect.
     mutationFn: async (booking: BookingReview) => {
       const res = await api.post('/bookings', {
         vendorId: booking.vendorId,
@@ -166,6 +206,9 @@ export function VendorDetailPage() {
         scheduledDate: booking.scheduledDate,
         timeSlot: booking.timeSlot,
       });
+      if (res.data?.success !== true || !res.data.data?._id) {
+        throw new Error('Booking confirmation missing');
+      }
       return res.data.data;
     },
     onSuccess: async () => {
@@ -176,7 +219,7 @@ export function VendorDetailPage() {
     onError: (err) => {
       submitting.current = false;
       setReview(null);
-      setFormError(getApiErrorMessage(err, 'Unable to submit booking.'));
+      setFormError(bookingFailure(err));
     },
   });
 
@@ -217,9 +260,9 @@ export function VendorDetailPage() {
 
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
-    if (review || submitting.current || bookingMutation.isPending) return;
+    if (review || formError?.checkBookings || submitting.current || bookingMutation.isPending) return;
     const error = validateBooking(draft);
-    setFormError(error);
+    setFormError(error ? { message: error } : null);
     if (!error) setReview(draft);
   };
 
@@ -228,7 +271,7 @@ export function VendorDetailPage() {
     const error = validateBooking(review);
     if (error) {
       setReview(null);
-      setFormError(error);
+      setFormError({ message: error });
       return;
     }
     submitting.current = true;
@@ -382,7 +425,19 @@ export function VendorDetailPage() {
           </p>
 
           <form hidden={Boolean(review)} onSubmit={handleReview} className="mt-5 space-y-4">
-            {formError && <ErrorBanner message={formError} />}
+            {formError && <ErrorBanner message={formError.message} />}
+            {formError?.checkBookings && (
+              <div className="space-y-2 text-sm">
+                <Link to="/resident/bookings" target="_blank" rel="noopener noreferrer"
+                  className="font-semibold text-[#1B4332] underline underline-offset-2">
+                  Check My Bookings (opens in a new tab)
+                </Link>
+                <button type="button" onClick={() => setFormError(null)}
+                  className="block rounded-xl border border-[#D5D1C7] px-4 py-2 font-semibold text-[#1B4332]">
+                  I checked and the booking is missing
+                </button>
+              </div>
+            )}
 
             <div>
               <label htmlFor="booking-desc" className="block text-xs font-semibold text-[#0F1E36] mb-1.5">
@@ -457,7 +512,7 @@ export function VendorDetailPage() {
 
             <button
               type="submit"
-              disabled={!timeSlot || bookingMutation.isPending}
+              disabled={!timeSlot || formError?.checkBookings || bookingMutation.isPending}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] disabled:opacity-50 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
