@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase } from 'lucide-react';
 import { api, getApiErrorMessage, type BookingItem } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   EmptyState,
   ErrorBanner,
@@ -13,20 +14,42 @@ import { formatCurrencyPKR } from '../../utils/formatters';
 const TABS = ['All', 'Pending', 'Accepted', 'In Progress', 'Completed', 'Rejected', 'Cancelled'];
 
 export function VendorRequestsPage() {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingState rows={4} />;
+  if (user?.role !== 'vendor' ||
+    ![user._id, user.vendorId, user.societyId].every(id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id))) {
+    return <ErrorBanner message="Your vendor account could not be verified. Sign in again to view requests." />;
+  }
+
+  // Mount the query and editable technician notes only for this verified identity.
+  const scope = `vendor:${user._id}:${user.vendorId}:${user.societyId}`;
+  return <VendorRequests key={scope} scope={scope} />;
+}
+
+function VendorRequests({ scope }: { scope: string }) {
   const queryClient = useQueryClient();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [tab, setTab] = useState('All');
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
 
   const { data: bookings = [], isLoading, isError } = useQuery<BookingItem[]>({
-    queryKey: ['bookings'],
-    queryFn: async () => {
-      const res = await api.get('/bookings');
+    queryKey: ['bookings', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/bookings', { signal });
       return res.data.data;
     },
   });
 
+  const currentQuery = () => queryClient.getQueryCache().find({ queryKey: ['bookings', scope] });
   const statusMutation = useMutation({
+    retry: false,
+    networkMode: 'always',
+    onMutate: currentQuery,
     mutationFn: async ({
       id,
       status,
@@ -36,15 +59,24 @@ export function VendorRequestsPage() {
       status: string;
       vendorNotes?: string;
     }) => {
+      if (!active.current) throw new Error('The request is no longer active.');
       const res = await api.patch(`/bookings/${id}/status`, { status, vendorNotes });
       return res.data.data;
     },
-    onSuccess: async () => {
-      setError('');
-      await queryClient.invalidateQueries({ queryKey: ['bookings'] });
-      await queryClient.invalidateQueries({ queryKey: ['vendor-analytics'] });
+    onSuccess: async (_, __, originalQuery) => {
+      // A new session can recreate the same key. Only refresh the original session.
+      if (!originalQuery || currentQuery() !== originalQuery) return;
+      if (active.current) setError('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['bookings', scope] }),
+        queryClient.invalidateQueries({ queryKey: ['vendor-analytics', scope] }),
+      ]);
     },
-    onError: (err) => setError(getApiErrorMessage(err)),
+    onError: (err, _, originalQuery) => {
+      if (active.current && originalQuery && currentQuery() === originalQuery) {
+        setError(getApiErrorMessage(err));
+      }
+    },
   });
 
   const filtered = tab === 'All' ? bookings : bookings.filter((b) => b.status === tab);

@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, type VendorItem } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   EmptyState,
   ErrorBanner,
@@ -39,15 +40,22 @@ interface VendorAnalytics {
 }
 
 export function VendorDashboard() {
+  const { user, loading } = useAuth();
+  const scope = !loading && user?.role === 'vendor' &&
+    [user._id, user.vendorId, user.societyId].every(id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id))
+    ? `vendor:${user._id}:${user.vendorId}:${user.societyId}` : null;
+
   const { data, isLoading, isError } = useQuery<VendorAnalytics>({
-    queryKey: ['vendor-analytics'],
-    queryFn: async () => {
-      const res = await api.get('/analytics/vendor');
+    queryKey: ['vendor-analytics', scope],
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/analytics/vendor', { signal });
       return res.data.data;
     },
   });
 
-  if (isLoading) return <LoadingState rows={4} />;
+  if (loading || isLoading) return <LoadingState rows={4} />;
+  if (!scope) return <ErrorBanner message="Your vendor account could not be verified. Sign in again to view your dashboard." />;
   if (isError || !data) return <ErrorBanner message="Unable to load vendor dashboard." />;
 
   const catName =
