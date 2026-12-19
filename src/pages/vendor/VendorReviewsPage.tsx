@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Star } from 'lucide-react';
 import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { EmptyState, ErrorBanner, LoadingState } from '../../components/common/CommonUI';
 import { formatShortDate } from '../../utils/formatters';
 
@@ -14,10 +15,17 @@ interface ReviewItem {
 }
 
 export function VendorReviewsPage() {
+  const { user, society, resident, loading } = useAuth();
+  const scope = !loading && user?.role === 'vendor' && !resident && !user.residentId &&
+    society?._id === user.societyId &&
+    [user._id, user.vendorId, user.societyId].every(id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id))
+    ? `vendor:${user._id}:${user.vendorId}:${user.societyId}` : null;
+
   const { data: reviews = [], isLoading, isError } = useQuery<ReviewItem[]>({
-    queryKey: ['vendor-my-reviews'],
-    queryFn: async () => {
-      const res = await api.get('/reviews/me');
+    queryKey: ['vendor-my-reviews', scope],
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/reviews/me', { signal });
       return res.data.data;
     },
   });
@@ -33,8 +41,10 @@ export function VendorReviewsPage() {
         </p>
       </div>
 
-      {isLoading ? (
+      {loading || isLoading ? (
         <LoadingState rows={3} />
+      ) : !scope ? (
+        <ErrorBanner message="Your vendor account could not be verified. Sign in again to view reviews." />
       ) : isError ? (
         <ErrorBanner message="Unable to load reviews." />
       ) : reviews.length === 0 ? (
