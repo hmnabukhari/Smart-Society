@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, BrainCircuit, Plus, ShieldAlert, Upload } from 'lucide-react';
 import { api, getApiErrorMessage, type ComplaintItem } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { useVendorFavorites } from '../../components/common/VendorFavorites';
 import {
   EmptyState,
   ErrorBanner,
@@ -22,7 +23,16 @@ interface TriagePreview {
 
 export function MyComplaintsPage() {
   const { resident } = useAuth();
+  const { scope } = useVendorFavorites();
   const queryClient = useQueryClient();
+  const complaintKey = ['complaints', scope] as const;
+  const createKey = ['create-complaint', scope] as const;
+  // The resident provider remounts this page on scope changes.
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = Boolean(scope);
+    return () => { active.current = false; };
+  }, [scope]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [title, setTitle] = useState('');
@@ -34,15 +44,19 @@ export function MyComplaintsPage() {
   const [formError, setFormError] = useState('');
 
   const { data: complaints = [], isLoading, isError } = useQuery<ComplaintItem[]>({
-    queryKey: ['complaints'],
-    queryFn: async () => {
-      const res = await api.get('/complaints');
+    queryKey: complaintKey,
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/complaints', { signal });
       return res.data.data;
     },
   });
 
   const triageMutation = useMutation({
+    networkMode: 'always',
+    retry: false,
     mutationFn: async () => {
+      if (!active.current) return;
       const res = await api.post('/ai/triage-complaint', {
         title: title.trim(),
         description: description.trim(),
@@ -50,14 +64,22 @@ export function MyComplaintsPage() {
       return res.data.data as TriagePreview;
     },
     onSuccess: (data) => {
+      if (!active.current || !data) return;
       setTriagePreview(data);
       setFormError('');
     },
-    onError: (err) => setFormError(getApiErrorMessage(err)),
+    onError: (err) => {
+      if (active.current) setFormError(getApiErrorMessage(err));
+    },
   });
 
   const createMutation = useMutation({
+    mutationKey: createKey,
+    networkMode: 'always',
+    retry: false,
+    onMutate: () => queryClient.getQueryCache().find({ queryKey: complaintKey }),
     mutationFn: async () => {
+      if (!active.current) throw new Error('The complaint form is no longer active.');
       const res = await api.post('/complaints', {
         title: title.trim(),
         description: description.trim(),
@@ -69,9 +91,15 @@ export function MyComplaintsPage() {
       });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['complaints'] });
-      await queryClient.invalidateQueries({ queryKey: ['resident-analytics'] });
+    onSuccess: async (_, __, originalQuery) => {
+      // Allow same-session dashboard navigation, but ignore completions after
+      // AuthContext has removed the original query (even after signing back in).
+      if (!originalQuery || queryClient.getQueryCache().find({ queryKey: complaintKey }) !== originalQuery) return;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['complaints'] }),
+        queryClient.invalidateQueries({ queryKey: ['resident-analytics'] }),
+      ]);
+      if (!active.current) return;
       setModalOpen(false);
       setTitle('');
       setDescription('');
@@ -79,8 +107,14 @@ export function MyComplaintsPage() {
       setTriagePreview(null);
       setFormError('');
     },
-    onError: (err) => setFormError(getApiErrorMessage(err)),
+    onError: (err) => {
+      if (active.current) setFormError(getApiErrorMessage(err));
+    },
   });
+
+  if (!scope) {
+    return <ErrorBanner message="Your resident account could not be verified. Sign in again to view complaints." />;
+  }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -91,7 +125,7 @@ export function MyComplaintsPage() {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
+      if (active.current && typeof reader.result === 'string') {
         setEvidenceUrl(reader.result);
       }
     };
@@ -100,6 +134,7 @@ export function MyComplaintsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!active.current || queryClient.isMutating({ mutationKey: createKey })) return;
     setFormError('');
     if (title.trim().length < 4) {
       setFormError('Complaint title must be at least 4 characters.');

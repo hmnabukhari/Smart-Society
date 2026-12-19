@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
+import { useDirectoryMutation } from './ManageUnitsPage';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Plus, Star } from 'lucide-react';
 import {
@@ -13,7 +15,10 @@ import { ErrorBanner, LoadingState, Modal, StatusBadge } from '../../components/
 import { formatCurrencyPKR } from '../../utils/formatters';
 
 export function ManageVendorsPage() {
-  const queryClient = useQueryClient();
+  return <AdminScope page={Vendors} />;
+}
+
+function Vendors({ scope }: { scope: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<VendorItem | null>(null);
 
@@ -26,22 +31,23 @@ export function ManageVendorsPage() {
   const [error, setError] = useState('');
 
   const { data: vendors = [], isLoading, isError } = useQuery<VendorItem[]>({
-    queryKey: ['admin-vendors'],
-    queryFn: async () => {
-      const res = await api.get('/vendors?includeInactive=true');
+    queryKey: ['admin-vendors', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/vendors?includeInactive=true', { signal });
       return res.data.data;
     },
   });
 
   const { data: categories = [] } = useQuery<ServiceCategoryItem[]>({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const res = await api.get('/categories');
+    queryKey: ['categories', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/categories', { signal });
       return res.data.data;
     },
   });
 
-  const saveMutation = useMutation({
+  const saveMutation = useDirectoryMutation(scope, 'admin-vendors', 'save', {
+    invalidate: ['admin-analytics'],
     mutationFn: async () => {
       if (editing) {
         const res = await api.put(`/vendors/${editing._id}`, {
@@ -63,9 +69,7 @@ export function ManageVendorsPage() {
       });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-vendors'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-analytics'] });
+    onSuccess: () => {
       setModalOpen(false);
       setEditing(null);
       setError('');
@@ -73,27 +77,22 @@ export function ManageVendorsPage() {
     onError: (err) => setError(getApiErrorMessage(err)),
   });
 
-  const toggleMutation = useMutation({
+  const toggleMutation = useDirectoryMutation<string>(scope, 'admin-vendors', 'toggle', {
+    invalidate: ['admin-analytics'],
     mutationFn: async (id: string) => {
       await api.patch(`/vendors/${id}/status`);
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-vendors'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-analytics'] });
-    },
   });
 
-  const toggleNotifMutation = useMutation({
+  const toggleNotifMutation = useDirectoryMutation<VendorItem>(scope, 'admin-vendors', 'toggleNotif', {
     mutationFn: async (v: VendorItem) => {
       const nextVal = v.emailNotificationsEnabled === false;
       await api.put(`/vendors/${v._id}`, { emailNotificationsEnabled: nextVal });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-vendors'] });
-    },
   });
 
   const openCreate = () => {
+    saveMutation.newEditor();
     setEditing(null);
     setBusinessName('');
     setContactEmail('');
@@ -106,6 +105,7 @@ export function ManageVendorsPage() {
   };
 
   const openEdit = (v: VendorItem) => {
+    saveMutation.newEditor();
     setEditing(v);
     setBusinessName(v.businessName);
     setContactEmail(v.contactEmail);
@@ -170,6 +170,7 @@ export function ManageVendorsPage() {
           return (
             <button
               type="button"
+              disabled={toggleNotifMutation.isPending}
               onClick={() => toggleNotifMutation.mutate(row.original)}
               className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                 enabled
@@ -196,6 +197,7 @@ export function ManageVendorsPage() {
             </button>
             <button
               type="button"
+              disabled={toggleMutation.isPending}
               onClick={() => toggleMutation.mutate(row.original._id)}
               className="rounded-lg border border-[#D5D1C7] px-3 py-1 text-xs font-semibold text-[#0F1E36] hover:bg-[#F7F6F2] transition-colors"
             >
@@ -205,7 +207,7 @@ export function ManageVendorsPage() {
         ),
       },
     ],
-    [toggleMutation, toggleNotifMutation]
+    [toggleMutation, toggleNotifMutation, saveMutation]
   );
 
   return (

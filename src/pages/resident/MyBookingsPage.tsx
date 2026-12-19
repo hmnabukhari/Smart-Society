@@ -11,10 +11,21 @@ import {
   StatusBadge,
 } from '../../components/common/CommonUI';
 import { formatCurrencyPKR } from '../../utils/formatters';
+import { useVendorFavorites } from '../../components/common/VendorFavorites';
 
 const STATUS_FILTERS = ['All', 'Pending', 'Accepted', 'In Progress', 'Completed', 'Cancelled', 'Rejected'];
 
+const STATUS_DETAILS: Record<BookingItem['status'], string> = {
+  Pending: 'Awaiting a decision. You can still cancel this request.',
+  Accepted: 'Your booking is accepted. Cancellation is still available.',
+  'In Progress': 'Service is in progress. Cancellation is no longer available.',
+  Completed: 'This service is marked complete.',
+  Cancelled: 'This booking is cancelled. Make a new booking if you still need service.',
+  Rejected: 'This request was declined. You can choose another provider.',
+};
+
 export function MyBookingsPage() {
+  const { scope } = useVendorFavorites();
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState('All');
   const [cancelTarget, setCancelTarget] = useState<BookingItem | null>(null);
@@ -25,9 +36,10 @@ export function MyBookingsPage() {
   const [actionError, setActionError] = useState('');
 
   const { data: bookings = [], isLoading, isError } = useQuery<BookingItem[]>({
-    queryKey: ['bookings'],
-    queryFn: async () => {
-      const res = await api.get('/bookings');
+    queryKey: ['bookings', scope],
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/bookings', { signal });
       return res.data.data;
     },
   });
@@ -70,6 +82,10 @@ export function MyBookingsPage() {
     onError: (err) => setActionError(getApiErrorMessage(err)),
   });
 
+  if (!scope) {
+    return <ErrorBanner message="Your resident account could not be verified. Sign in again to view bookings." />;
+  }
+
   const filtered =
     statusFilter === 'All' ? bookings : bookings.filter((b) => b.status === statusFilter);
 
@@ -102,10 +118,11 @@ export function MyBookingsPage() {
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1.5 bg-[#EAE7DF] rounded-xl w-fit">
+      <div role="group" aria-label="Filter bookings by status" className="flex flex-wrap items-center gap-1 p-1.5 bg-[#EAE7DF] rounded-xl w-fit">
         {STATUS_FILTERS.map((status) => (
           <button
             key={status}
+            aria-pressed={statusFilter === status}
             type="button"
             onClick={() => setStatusFilter(status)}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
@@ -119,42 +136,59 @@ export function MyBookingsPage() {
         ))}
       </div>
 
+      <p role="status" className="sr-only">
+        {isLoading ? 'Loading bookings' : !isError && `${filtered.length} bookings shown. Filter: ${statusFilter}.`}
+      </p>
       {isLoading ? (
         <LoadingState rows={4} />
       ) : isError ? (
-        <ErrorBanner message="Unable to load your bookings." />
+        <ErrorBanner message="Unable to load your bookings. Check your connection and refresh the page." />
       ) : filtered.length === 0 ? (
         <EmptyState
-          title="No bookings match this filter"
-          description="Book a verified service provider from the marketplace to get started."
+          title={bookings.length ? 'No bookings match this filter' : 'No bookings yet'}
+          description={bookings.length
+            ? 'Select All to see your other bookings.'
+            : 'Book a verified service provider from the marketplace to get started.'}
         />
       ) : (
         <div className="space-y-4">
           {filtered.map((b) => {
             const canCancel = b.status === 'Pending' || b.status === 'Accepted';
             const canReview = b.status === 'Completed' && !b.hasReview;
+            const knownStatus = Object.prototype.hasOwnProperty.call(STATUS_DETAILS, b.status);
 
             return (
-              <div
+              <article
                 key={b._id}
+                aria-labelledby={`booking-${b._id}`}
                 className="surface-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
               >
                 <div className="flex items-start gap-3.5 min-w-0">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EBF2ED] text-[#1B4332] mt-0.5">
                     <CalendarCheck className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-base font-bold text-[#0F1E36]">
-                        {b.vendorId?.businessName || 'Service Provider'}
-                      </h2>
-                      <StatusBadge status={b.status} />
+                  <div className="space-y-2 min-w-0 [overflow-wrap:anywhere]">
+                    <h2 id={`booking-${b._id}`} className="text-base font-bold text-[#0F1E36]">
+                      {b.vendorId?.businessName || 'Service Provider'}
+                    </h2>
+                    <div className="rounded-xl bg-[#F7F6F2] p-3 text-sm text-slate-700">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#0F1E36]">
+                        Current status
+                        <StatusBadge status={knownStatus ? b.status : 'Status unavailable'} />
+                      </div>
+                      {knownStatus && <p className="mt-1">{STATUS_DETAILS[b.status]}</p>}
+                      {b.status === 'Cancelled' && b.cancellationReason?.trim() && (
+                        <p className="mt-1">Cancellation reason: {b.cancellationReason}</p>
+                      )}
                     </div>
-                    <p className="text-sm text-slate-700">{b.problemDescription}</p>
-                    <p className="text-xs text-slate-500">
-                      {b.categoryId?.name} · {b.scheduledDate} · {b.timeSlot} ·{' '}
+                    <p className="text-sm text-slate-700">{b.problemDescription || 'No description provided'}</p>
+                    <p className="text-sm text-slate-700">
+                      Scheduled for {b.scheduledDate || 'date unavailable'} · {b.timeSlot || 'Time slot unavailable'}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {b.categoryId?.name || 'Category unavailable'} · Estimate{' '}
                       <span className="font-mono font-semibold text-[#0F1E36] tabular-nums">
-                        {formatCurrencyPKR(b.estimatedPrice)}
+                        {Number.isFinite(b.estimatedPrice) ? formatCurrencyPKR(b.estimatedPrice) : 'unavailable'}
                       </span>
                     </p>
                     {b.vendorNotes && (
@@ -195,7 +229,7 @@ export function MyBookingsPage() {
                     <span className="text-xs font-semibold text-[#1B4332]">Review submitted</span>
                   )}
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>

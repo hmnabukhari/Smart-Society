@@ -1,4 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { api, setInMemoryToken, type AuthUser } from '../services/api';
 
 interface ResidentProfile {
@@ -46,90 +48,128 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [resident, setResident] = useState<ResidentProfile | null>(null);
-  const [society, setSociety] = useState<AuthContextValue['society']>(null);
-  const [loading, setLoading] = useState(true);
+type Session = Pick<AuthContextValue, 'user' | 'resident' | 'society'>;
+const signedOut: Session = { user: null, resident: null, society: null };
 
-  const refreshSession = useCallback(async () => {
-    try {
-      const res = await api.get('/auth/session');
-      if (res.data?.user?.role) {
-        if (res.data.token) {
-          setInMemoryToken(res.data.token);
-        }
-        setUser(res.data.user);
-        setResident(res.data.resident || null);
-        setSociety(res.data.society || null);
-      } else {
-        setInMemoryToken('');
-        setUser(null);
-        setResident(null);
-      }
-    } catch {
-      setInMemoryToken('');
-      setUser(null);
-      setResident(null);
-    } finally {
-      setLoading(false);
+function identity(user: AuthUser | null): string | null {
+  if (!user || !['resident', 'vendor', 'admin'].includes(user.role)) return null;
+  const ids: (string | undefined)[] = [user._id, user.societyId];
+  if (user.role === 'resident') ids.push(user.residentId);
+  if (user.role === 'vendor') ids.push(user.vendorId);
+  if (!ids.every(id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id))) return null;
+  return [user.role, ...ids].join(':');
+}
+
+// Registration is the only explicitly public query. New keys default to private.
+const privateQueries = {
+  predicate: (query: Query) =>
+    query.queryKey.length !== 1 || query.queryKey[0] !== 'public-units',
+};
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const client = useQueryClient();
+  const [{ user, resident, society }, setSession] = useState<Session>(signedOut);
+  const [loading, setLoading] = useState(true);
+  const owner = useRef<string | null>(null);
+  const generation = useRef(0);
+  const pending = useRef<AbortController | null>(null);
+  const changing = useRef(false);
+
+  const begin = useCallback((explicit: boolean) => {
+    const version = ++generation.current;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    changing.current = explicit;
+    if (explicit) {
+      setLoading(true);
+      // Stop retries while the login/logout request is still pending.
+      void client.cancelQueries(privateQueries);
     }
-  }, []);
+    return { signal: controller.signal, current: () => version === generation.current };
+  }, [client]);
+
+  const publish = useCallback((session: Session, token: string) => {
+    const next = identity(session.user);
+    if (owner.current !== next || !next) {
+      // A same-role switch can reuse the mounted page and its local form state.
+      // Commit the existing ProtectedRoute loading gate before changing ownership.
+      if (owner.current) flushSync(() => setLoading(true));
+      // Cancellation starts synchronously. Remove entries before exposing the new session.
+      void client.cancelQueries(privateQueries, { silent: true });
+      client.removeQueries(privateQueries);
+      // Removing mutation records cannot undo submitted requests or their callbacks.
+      client.getMutationCache().clear();
+    }
+    owner.current = next;
+    pending.current = null;
+    changing.current = false;
+    setInMemoryToken(next ? token : '');
+    setSession(next ? session : signedOut);
+    setLoading(false);
+  }, [client]);
+
+  const restore = useCallback(async () => {
+    if (changing.current) return;
+    const request = begin(false);
+    try {
+      const { data } = await api.get('/auth/session', { signal: request.signal });
+      if (!request.current()) return;
+      publish({
+        user: data.authenticated === false || !data.token ? null : data.user,
+        resident: data.resident ?? null,
+        society: data.society ?? null,
+      }, data.token || '');
+    } catch {
+      if (request.current()) publish(signedOut, '');
+    }
+  }, [begin, publish]);
 
   useEffect(() => {
-    void refreshSession();
-  }, [refreshSession]);
+    void restore();
+    return () => {
+      generation.current++;
+      pending.current?.abort();
+    };
+  }, [restore]);
 
-  const login = async (email: string, password: string): Promise<AuthUser> => {
-    const res = await api.post('/auth/login', { email, password });
-    const loggedInUser = res.data?.user as AuthUser | undefined;
-    const token = res.data?.token as string | undefined;
-    if (!loggedInUser?.role || !token) {
-      throw new Error(
-        res.data?.message ||
-          'Authentication response did not include a valid user session. Verify the backend API server and VITE_API_URL in preview mode.'
-      );
+  // Ignore refresh callbacks retained by a previous account's profile/settings request.
+  const refreshSession = useCallback(async () => {
+    if (identity(user) === owner.current) await restore();
+  }, [user, restore]);
+
+  const authenticate = async (action: 'login' | 'register', payload: unknown): Promise<AuthUser> => {
+    const request = begin(true);
+    try {
+      const { data } = await api.post(`/auth/${action}`, payload, { signal: request.signal });
+      if (!request.current()) throw new Error('This sign-in attempt was superseded.');
+      if (!identity(data.user) || !data.token) {
+        throw new Error(data.message || 'Authentication response did not include a valid user session.');
+      }
+      publish({
+        user: data.user,
+        resident: data.resident ?? null,
+        society: data.society ?? null,
+      }, data.token);
+      return data.user;
+    } catch (error) {
+      if (request.current()) publish(signedOut, '');
+      throw error;
     }
-    setInMemoryToken(token);
-    setUser(loggedInUser);
-    setResident(res.data.resident || null);
-    setSociety(res.data.society || null);
-    return loggedInUser;
   };
 
-  const register = async (payload: {
-    fullName: string;
-    email: string;
-    password: string;
-    phone: string;
-    unitId: string;
-  }): Promise<AuthUser> => {
-    const res = await api.post('/auth/register', payload);
-    const createdUser = res.data?.user as AuthUser | undefined;
-    const token = res.data?.token as string | undefined;
-    if (!createdUser?.role || !token) {
-      throw new Error(
-        res.data?.message ||
-          'Registration response did not include a valid user session. Verify the backend API server and VITE_API_URL in preview mode.'
-      );
-    }
-    setInMemoryToken(token);
-    setUser(createdUser);
-    setResident(res.data.resident || null);
-    setSociety(res.data.society || null);
-    return createdUser;
-  };
+  const login: AuthContextValue['login'] = (email, password) =>
+    authenticate('login', { email, password });
+  const register: AuthContextValue['register'] = payload => authenticate('register', payload);
 
   const logout = async (): Promise<void> => {
+    const request = begin(true);
     try {
-      await api.post('/auth/logout');
+      await api.post('/auth/logout', undefined, { signal: request.signal });
     } catch {
-      // Clear local session cleanly even if the server is temporarily unreachable
+      // Still clear the local session if the server is unreachable.
     } finally {
-      setInMemoryToken('');
-      setUser(null);
-      setResident(null);
-      setSociety(null);
+      if (request.current()) publish(signedOut, '');
     }
   };
 

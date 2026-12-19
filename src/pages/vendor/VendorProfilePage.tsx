@@ -1,63 +1,126 @@
-import React, { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '../../context/AuthContext';
 import { CheckCircle2, Wrench } from 'lucide-react';
 import { api, getApiErrorMessage, type VendorItem } from '../../services/api';
 import { ErrorBanner, LoadingState } from '../../components/common/CommonUI';
 import { ChangePasswordCard } from '../../components/common/ChangePasswordCard';
 import { NotificationPreferenceCard } from '../../components/common/NotificationPreferenceCard';
 
-export function VendorProfilePage() {
-  const queryClient = useQueryClient();
-  const [businessName, setBusinessName] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
-  const [basePrice, setBasePrice] = useState('');
-  const [priceUnit, setPriceUnit] = useState('PKR / visit');
-  const [description, setDescription] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState('');
+export interface VendorEditorProps {
+  scope: string;
+  vendor: VendorItem;
+}
+
+// Both routes edit the same resource. Remount all local state on identity changes.
+export function VendorProfileData({ editor: Editor }: { editor: React.ComponentType<VendorEditorProps> }) {
+  const { user, loading } = useAuth();
+  const scope = !loading && user?.role === 'vendor' &&
+    [user._id, user.vendorId, user.societyId].every(id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id))
+    ? `vendor:${user._id}:${user.vendorId}:${user.societyId}` : null;
 
   const { data: vendor, isLoading } = useQuery<VendorItem>({
-    queryKey: ['vendor-me'],
-    queryFn: async () => {
-      const res = await api.get('/vendors/me/profile');
+    queryKey: ['vendor-me', scope],
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/vendors/me/profile', { signal });
       return res.data.data;
     },
   });
 
-  useEffect(() => {
-    if (vendor) {
-      setBusinessName(vendor.businessName || '');
-      setContactPhone(vendor.contactPhone || '');
-      setBasePrice(String(vendor.basePrice ?? ''));
-      setPriceUnit(vendor.priceUnit || 'PKR / visit');
-      setDescription(vendor.description || '');
-    }
-  }, [vendor]);
+  if (loading || isLoading) return <LoadingState rows={3} />;
+  if (!scope) return <ErrorBanner message="Your vendor account could not be verified. Sign in again to continue." />;
+  if (!vendor || vendor._id !== user?.vendorId) {
+    return <ErrorBanner message="Unable to load your vendor profile. Please refresh the page." />;
+  }
+  return <Editor key={scope} scope={scope} vendor={vendor} />;
+}
+
+export function useVendorEditor<T extends object>(
+  scope: string,
+  section: 'profile' | 'availability',
+  initial: T,
+  save: (values: T) => Promise<unknown>,
+) {
+  const client = useQueryClient();
+  const profileKey = ['vendor-me', scope];
+  const mutationKey = ['save-vendor', scope, section];
+  const currentQuery = () => client.getQueryCache().find({ queryKey: profileKey });
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  // Follow server data until editing starts. Refetches must not replace drafts.
+  const [draft, setDraft] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const values = draft ?? initial;
+  const pending = useIsMutating({ mutationKey }) > 0;
 
   const mutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.put('/vendors/me/profile', {
-        businessName: businessName.trim(),
-        contactPhone: contactPhone.trim(),
-        basePrice: Number(basePrice),
-        priceUnit: priceUnit.trim(),
-        description: description.trim(),
-      });
-      return res.data.data;
+    mutationKey,
+    retry: false,
+    networkMode: 'always',
+    onMutate: currentQuery,
+    mutationFn: async (submitted: T) => {
+      if (!active.current) throw new Error('This form is no longer active.');
+      await save(submitted);
     },
-    onSuccess: async () => {
+    onSuccess: async (_, submitted, originalQuery) => {
+      // Logout removes the object even when the next login recreates its key.
+      if (!originalQuery || currentQuery() !== originalQuery) return;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: profileKey }),
+        client.invalidateQueries({ queryKey: ['vendor-analytics', scope] }),
+      ]);
+      if (!active.current || currentQuery() !== originalQuery) return;
+      setDraft(current => current === submitted ? null : current);
       setSaved(true);
       setError('');
-      await queryClient.invalidateQueries({ queryKey: ['vendor-me'] });
-      await queryClient.invalidateQueries({ queryKey: ['vendor-analytics'] });
     },
-    onError: (err) => setError(getApiErrorMessage(err)),
+    onError: (err, _, originalQuery) => {
+      if (active.current && originalQuery && currentQuery() === originalQuery) {
+        setError(getApiErrorMessage(err));
+      }
+    },
   });
 
-  if (isLoading) return <LoadingState rows={3} />;
+  function edit(change: Partial<T>) {
+    setDraft(current => ({ ...(current ?? initial), ...change }));
+    setSaved(false);
+  }
 
-  const catName =
-    vendor && typeof vendor.categoryId === 'object' ? vendor.categoryId.name : 'Service';
+  function submit() {
+    if (!active.current || client.isMutating({ mutationKey })) return;
+    setSaved(false);
+    mutation.mutate(values);
+  }
+
+  return { values, edit, submit, pending, saved: saved && !draft, error, setError };
+}
+
+export function VendorProfilePage() {
+  return <VendorProfileData editor={BusinessProfile} />;
+}
+
+function BusinessProfile({ scope, vendor }: VendorEditorProps) {
+  const { values, edit, submit, pending, saved, error } = useVendorEditor(scope, 'profile', {
+    businessName: vendor.businessName || '',
+    contactPhone: vendor.contactPhone || '',
+    basePrice: String(vendor.basePrice ?? ''),
+    priceUnit: vendor.priceUnit || 'PKR / visit',
+    description: vendor.description || '',
+  }, fields => api.put('/vendors/me/profile', {
+    businessName: fields.businessName.trim(),
+    contactPhone: fields.contactPhone.trim(),
+    basePrice: Number(fields.basePrice),
+    priceUnit: fields.priceUnit.trim(),
+    description: fields.description.trim(),
+  }));
+  const { businessName, contactPhone, basePrice, priceUnit, description } = values;
+  const catName = typeof vendor.categoryId === 'object' ? vendor.categoryId?.name || 'Service' : 'Service';
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -73,8 +136,7 @@ export function VendorProfilePage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          setSaved(false);
-          mutation.mutate();
+          submit();
         }}
         className="surface-card rounded-2xl p-6 space-y-4"
       >
@@ -102,7 +164,7 @@ export function VendorProfilePage() {
             type="text"
             required
             value={businessName}
-            onChange={(e) => setBusinessName(e.target.value)}
+            onChange={(e) => edit({ businessName: e.target.value })}
             className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
         </div>
@@ -117,7 +179,7 @@ export function VendorProfilePage() {
               type="tel"
               required
               value={contactPhone}
-              onChange={(e) => setContactPhone(e.target.value)}
+              onChange={(e) => edit({ contactPhone: e.target.value })}
               className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
@@ -131,7 +193,7 @@ export function VendorProfilePage() {
               min="0"
               required
               value={basePrice}
-              onChange={(e) => setBasePrice(e.target.value)}
+              onChange={(e) => edit({ basePrice: e.target.value })}
               className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
@@ -144,7 +206,7 @@ export function VendorProfilePage() {
               type="text"
               required
               value={priceUnit}
-              onChange={(e) => setPriceUnit(e.target.value)}
+              onChange={(e) => edit({ priceUnit: e.target.value })}
               className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
@@ -159,17 +221,17 @@ export function VendorProfilePage() {
             rows={4}
             required
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => edit({ description: e.target.value })}
             className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
           />
         </div>
 
         <button
           type="submit"
-          disabled={mutation.isPending}
+          disabled={pending}
           className="rounded-xl bg-[#1B4332] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143326] disabled:opacity-60 transition-colors"
         >
-          {mutation.isPending ? 'Saving...' : 'Save Profile'}
+          {pending ? 'Saving...' : 'Save Profile'}
         </button>
       </form>
 

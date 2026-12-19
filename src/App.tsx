@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ProtectedRoute, getDashboardPathForRole } from './routes/ProtectedRoute';
 import { DashboardLayout } from './layouts/DashboardLayout';
+import { VendorFavoritesProvider } from './components/common/VendorFavorites';
 import { ChatwootWidget } from './components/common/ChatwootWidget';
 
 import { LoginPage } from './pages/auth/LoginPage';
@@ -65,7 +66,7 @@ export default function App() {
 
             {/* Resident Portal */}
             <Route element={<ProtectedRoute allowedRoles={['resident']} />}>
-              <Route element={<DashboardLayout />}>
+              <Route element={<VendorFavoritesProvider><DashboardLayout /></VendorFavoritesProvider>}>
                 <Route path="/resident/dashboard" element={<ResidentDashboard />} />
                 <Route path="/resident/services" element={<ServiceMarketplace />} />
                 <Route path="/resident/vendors/:id" element={<VendorDetailPage />} />

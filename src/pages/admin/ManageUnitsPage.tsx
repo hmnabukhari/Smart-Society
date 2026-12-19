@@ -1,13 +1,70 @@
-import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useRef, useState } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Plus, Trash2 } from 'lucide-react';
 import { api, getApiErrorMessage, type UnitItem } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { ErrorBanner, LoadingState, Modal, StatusBadge } from '../../components/common/CommonUI';
 
+// Shared by the three directory pages. The query object survives navigation,
+// but AuthContext removes it when the session changes, even on a return to A.
+export function useDirectoryMutation<T = void>(
+  scope: string,
+  resource: string,
+  action: string,
+  options: {
+    mutationFn: (value: T) => Promise<unknown>;
+    invalidate?: string[];
+    onSuccess?: () => void;
+    onError?: (error: unknown) => void;
+  }
+) {
+  const client = useQueryClient();
+  const mutationKey = [resource, scope, action];
+  const editor = useRef(0);
+  const isPending = useIsMutating({ mutationKey }) > 0;
+  const mutation = useMutation({
+    mutationKey,
+    retry: false,
+    networkMode: 'always',
+    mutationFn: options.mutationFn,
+    onMutate: () => {
+      const queryKey = [resource, scope];
+      const owner = client.getQueryCache().find({ queryKey });
+      const version = editor.current;
+      return {
+        current: () => !!owner && client.getQueryCache().find({ queryKey }) === owner,
+        version,
+      };
+    },
+    onSuccess: async (_, __, save) => {
+      if (!save?.current()) return;
+      await Promise.all([resource, ...(options.invalidate ?? [])].map(key =>
+        client.invalidateQueries({ queryKey: [key, scope] })
+      ));
+      if (save.current() && editor.current === save.version) options.onSuccess?.();
+    },
+    onError: (error, _, save) => {
+      if (save?.current() && editor.current === save.version) options.onError?.(error);
+    },
+  });
+
+  return {
+    isPending,
+    newEditor: () => { editor.current++; },
+    mutate: (value: T) => {
+      // Check synchronously too, before React renders the disabled control.
+      if (!client.isMutating({ mutationKey })) mutation.mutate(value);
+    },
+  };
+}
+
 export function ManageUnitsPage() {
-  const queryClient = useQueryClient();
+  return <AdminScope page={Units} />;
+}
+
+function Units({ scope }: { scope: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [block, setBlock] = useState('Block A');
   const [unitNumber, setUnitNumber] = useState('');
@@ -16,14 +73,14 @@ export function ManageUnitsPage() {
   const [error, setError] = useState('');
 
   const { data: units = [], isLoading, isError } = useQuery<UnitItem[]>({
-    queryKey: ['units'],
-    queryFn: async () => {
-      const res = await api.get('/units');
+    queryKey: ['units', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/units', { signal });
       return res.data.data;
     },
   });
 
-  const createMutation = useMutation({
+  const createMutation = useDirectoryMutation(scope, 'units', 'create', {
     mutationFn: async () => {
       const res = await api.post('/units', {
         block,
@@ -33,8 +90,7 @@ export function ManageUnitsPage() {
       });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['units'] });
+    onSuccess: () => {
       setModalOpen(false);
       setUnitNumber('');
       setError('');
@@ -42,12 +98,9 @@ export function ManageUnitsPage() {
     onError: (err) => setError(getApiErrorMessage(err)),
   });
 
-  const deleteMutation = useMutation({
+  const deleteMutation = useDirectoryMutation<string>(scope, 'units', 'delete', {
     mutationFn: async (id: string) => {
       await api.delete(`/units/${id}`);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['units'] });
     },
   });
 
@@ -80,6 +133,7 @@ export function ManageUnitsPage() {
         cell: ({ row }) => (
           <button
             type="button"
+            disabled={deleteMutation.isPending}
             onClick={() => deleteMutation.mutate(row.original._id)}
             aria-label={`Delete unit ${row.original.unitNumber}`}
             className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50 transition-colors"
@@ -103,7 +157,7 @@ export function ManageUnitsPage() {
         </div>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={() => { createMutation.newEditor(); setModalOpen(true); }}
           className="inline-flex items-center gap-2 rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#143326] whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
