@@ -11,6 +11,7 @@ import {
   StatusBadge,
 } from '../../components/common/CommonUI';
 import { formatCurrencyPKR } from '../../utils/formatters';
+import { useVendorFavorites } from '../../components/common/VendorFavorites';
 
 const STATUS_FILTERS = ['All', 'Pending', 'Accepted', 'In Progress', 'Completed', 'Cancelled', 'Rejected'];
 
@@ -24,6 +25,7 @@ const STATUS_DETAILS: Record<BookingItem['status'], string> = {
 };
 
 export function MyBookingsPage() {
+  const { scope } = useVendorFavorites();
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState('All');
   const [cancelTarget, setCancelTarget] = useState<BookingItem | null>(null);
@@ -34,9 +36,10 @@ export function MyBookingsPage() {
   const [actionError, setActionError] = useState('');
 
   const { data: bookings = [], isLoading, isError } = useQuery<BookingItem[]>({
-    queryKey: ['bookings'],
-    queryFn: async () => {
-      const res = await api.get('/bookings');
+    queryKey: ['bookings', scope],
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/bookings', { signal });
       return res.data.data;
     },
   });
@@ -78,6 +81,10 @@ export function MyBookingsPage() {
     },
     onError: (err) => setActionError(getApiErrorMessage(err)),
   });
+
+  if (!scope) {
+    return <ErrorBanner message="Your resident account could not be verified. Sign in again to view bookings." />;
+  }
 
   const filtered =
     statusFilter === 'All' ? bookings : bookings.filter((b) => b.status === statusFilter);

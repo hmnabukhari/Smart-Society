@@ -40,12 +40,16 @@ export function ResidentDashboard() {
 
   const { data, isLoading, isError } = useQuery<ResidentAnalytics>({
     queryKey: ['resident-analytics', scope],
-    queryFn: async () => {
-      const res = await api.get('/analytics/resident');
+    enabled: Boolean(scope),
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/analytics/resident', { signal });
       return res.data.data;
     },
   });
 
+  if (!scope) {
+    return <ErrorBanner message="Your resident account could not be verified. Sign in again to view the dashboard." />;
+  }
   if (isLoading) return <LoadingState rows={5} />;
   if (isError || !data) {
     return <ErrorBanner message="Unable to load your resident dashboard metrics right now." />;
