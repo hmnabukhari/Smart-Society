@@ -7,7 +7,11 @@ import { api, type VendorItem } from '../../services/api';
 import { ErrorBanner, LoadingState, StatusBadge } from '../../components/common/CommonUI';
 import { formatCurrencyPKR, formatShortDate } from '../../utils/formatters';
 
+import { FavoriteButton, useVendorFavorites } from '../../components/common/VendorFavorites';
+import { useAuth } from '../../context/AuthContext';
+
 interface VendorDetail extends VendorItem {
+  societyId: string;
   reviews: Array<{
     _id: string;
     rating: number;
@@ -127,6 +131,8 @@ function bookingDateError(value: string, today: string, days: string[]) {
 }
 
 export function VendorDetailPage() {
+  const { scope } = useVendorFavorites();
+  const { user } = useAuth();
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -158,7 +164,7 @@ export function VendorDetailPage() {
   }, [id]);
 
   const { data: vendor, isLoading, isError } = useQuery<VendorDetail>({
-    queryKey: ['vendor-detail', id],
+    queryKey: ['vendor-detail', id, scope],
     queryFn: async () => {
       const res = await api.get(`/vendors/${id}`);
       return res.data.data;
@@ -301,7 +307,10 @@ export function VendorDetailPage() {
                   <h1 className="mt-0.5 text-2xl font-bold text-[#0F1E36]">{vendor.businessName}</h1>
                 </div>
               </div>
-              <StatusBadge status={vendor.availability?.isAvailable ? 'Available' : 'Unavailable'} />
+              <div className="flex items-center gap-2">
+                <StatusBadge status={vendor.availability?.isAvailable ? 'Available' : 'Unavailable'} />
+                {vendor.societyId === user?.societyId && <FavoriteButton vendor={vendor} />}
+              </div>
             </div>
 
             <p className="mt-4 text-sm text-slate-600 leading-relaxed">{vendor.description}</p>

@@ -23,6 +23,7 @@ import {
   StatusBadge,
 } from '../../components/common/CommonUI';
 import { formatCurrencyPKR } from '../../utils/formatters';
+import { FavoriteButton, useVendorFavorites } from '../../components/common/VendorFavorites';
 
 interface ClassificationResponse {
   category: string;
@@ -71,6 +72,8 @@ function sortVendors(vendors: VendorItem[], order: VendorSort) {
 }
 
 export function ServiceMarketplace() {
+  const { scope, ids, temporary } = useVendorFavorites();
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
@@ -98,7 +101,7 @@ export function ServiceMarketplace() {
     isLoading,
     isError,
   } = useQuery<VendorItem[]>({
-    queryKey: ['vendors', selectedCategory, maxPrice, minRating, availableOnly],
+    queryKey: ['vendors', scope, selectedCategory, maxPrice, minRating, availableOnly],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (selectedCategory) params.set('categoryId', selectedCategory);
@@ -172,6 +175,7 @@ export function ServiceMarketplace() {
     setMaxPrice('');
     setMinRating('');
     setAvailableOnly(false);
+    setFavoritesOnly(false);
     setSortOrder('default');
     clearRanking();
     setAiClassification(null);
@@ -197,10 +201,14 @@ export function ServiceMarketplace() {
     const matchingIds = new Set(matches.map(vendor => vendor._id));
     filteredVendors = rankedVendors.filter(vendor => matchingIds.has(vendor._id));
   }
-  const displayedVendors = sortVendors(filteredVendors, sortOrder);
+  // Intersect with accessible results only. Never prune saved IDs based on a filtered response.
+  const displayedVendors = sortVendors(
+    favoritesOnly ? filteredVendors.filter(v => v.isActive && ids.has(v._id)) : filteredVendors,
+    sortOrder
+  );
   const sortingByPrice = sortOrder === 'price-asc' || sortOrder === 'price-desc';
   const hasFilters = Boolean(
-    search || selectedCategory || maxPrice || minRating || availableOnly || rankedVendors || aiClassification
+    favoritesOnly || search || selectedCategory || maxPrice || minRating || availableOnly || rankedVendors || aiClassification
   );
 
   return (
@@ -397,6 +405,19 @@ export function ServiceMarketplace() {
             <span>Available now only</span>
           </label>
         </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label className="inline-flex items-center gap-2 px-2 py-1.5 text-sm font-medium text-[#0F1E36]">
+            <input type="checkbox" checked={favoritesOnly} disabled={!scope}
+              onChange={e => setFavoritesOnly(e.target.checked)}
+              className="h-4 w-4 rounded text-[#1B4332] focus:ring-[#1B4332]" />
+            Favorites only
+          </label>
+          <span aria-live="polite" className="text-xs text-slate-600">
+            {!scope ? 'Favorites are unavailable for this account.' : temporary
+              ? 'Browser storage unavailable. Changes last until refresh or sign-out.'
+              : 'Favorites are saved in this browser only.'}
+          </span>
+        </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <span role="status" className="text-slate-600">
             {!isLoading && !isError && (
@@ -442,8 +463,10 @@ export function ServiceMarketplace() {
         <ErrorBanner message="Failed to load service providers." />
       ) : displayedVendors.length === 0 ? (
         <EmptyState
-          title={hasFilters ? 'No matching vendors found' : 'No vendors listed yet'}
-          description={hasFilters
+          title={favoritesOnly ? 'No matching favorites' : hasFilters ? 'No matching vendors found' : 'No vendors listed yet'}
+          description={favoritesOnly
+            ? 'Clear filters to browse providers. Select the heart on a vendor to save it here.'
+            : hasFilters
             ? 'Try a shorter search, another category or a higher price limit.'
             : 'Service providers will appear here when they are listed.'}
           action={
@@ -487,7 +510,10 @@ export function ServiceMarketplace() {
                     <StatusBadge status={v.availability?.isAvailable ? 'Available' : 'Unavailable'} />
                   </div>
 
-                  <h3 className="mt-3.5 text-base font-bold text-[#0F1E36]">{v.businessName}</h3>
+                  <div className="mt-3.5 flex items-center justify-between gap-2">
+                    <h3 className="min-w-0 break-words text-base font-bold text-[#0F1E36]">{v.businessName}</h3>
+                    <FavoriteButton vendor={v} />
+                  </div>
                   <p className="mt-1.5 text-sm text-slate-600 line-clamp-2 leading-relaxed">
                     {v.description}
                   </p>

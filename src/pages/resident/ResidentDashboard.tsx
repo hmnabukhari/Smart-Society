@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api, type BookingItem, type ComplaintItem, type VendorItem } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { FavoriteButton, useVendorFavorites } from '../../components/common/VendorFavorites';
 import {
   EmptyState,
   ErrorBanner,
@@ -35,9 +36,10 @@ interface ResidentAnalytics {
 
 export function ResidentDashboard() {
   const { user, resident } = useAuth();
+  const { scope } = useVendorFavorites();
 
   const { data, isLoading, isError } = useQuery<ResidentAnalytics>({
-    queryKey: ['resident-analytics'],
+    queryKey: ['resident-analytics', scope],
     queryFn: async () => {
       const res = await api.get('/analytics/resident');
       return res.data.data;
@@ -231,10 +233,9 @@ export function ResidentDashboard() {
           {data.recommendedVendors.map((v) => {
             const catName = typeof v.categoryId === 'object' ? v.categoryId.name : 'Service';
             return (
-              <Link
+              <article
                 key={v._id}
-                to={`/resident/vendors/${v._id}`}
-                className="surface-card surface-card-hover rounded-2xl p-5 flex flex-col justify-between group"
+                className="relative surface-card surface-card-hover rounded-2xl p-5 flex flex-col justify-between group"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
@@ -244,9 +245,14 @@ export function ResidentDashboard() {
                       {v.averageRating.toFixed(1)}
                     </span>
                   </div>
-                  <h3 className="mt-2 text-sm font-bold text-[#0F1E36] group-hover:text-[#1B4332] transition-colors">
-                    {v.businessName}
-                  </h3>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <h3 className="min-w-0 break-words text-sm font-bold text-[#0F1E36] group-hover:text-[#1B4332] transition-colors">
+                      <Link to={`/resident/vendors/${v._id}`} className="after:absolute after:inset-0">
+                        {v.businessName}
+                      </Link>
+                    </h3>
+                    <div className="relative"><FavoriteButton vendor={v} /></div>
+                  </div>
                   <p className="mt-1.5 text-xs text-slate-600 line-clamp-2 leading-relaxed">
                     {v.description}
                   </p>
@@ -260,7 +266,7 @@ export function ResidentDashboard() {
                     <ArrowRight className="w-3 h-3" aria-hidden="true" />
                   </span>
                 </div>
-              </Link>
+              </article>
             );
           })}
         </div>
