@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -71,7 +71,31 @@ function sortVendors(vendors: VendorItem[], order: VendorSort) {
   });
 }
 
+const comparisonRows: [string, (vendor: VendorItem) => string][] = [
+  ['Base price', vendor => {
+    const price = listedPrice(vendor);
+    return price === null ? 'Price unavailable' : formatCurrencyPKR(price);
+  }],
+  ['Pricing unit', vendor => vendor.priceUnit?.trim() || 'Unit unspecified'],
+  ['Rating', vendor => {
+    const rating = reviewedRating(vendor);
+    return rating === null ? 'Not rated' : `${rating.toFixed(1)} / 5`;
+  }],
+  ['Reviews', ({ totalReviews }) =>
+    Number.isInteger(totalReviews) && totalReviews >= 0 ? String(totalReviews) : 'Unknown'],
+  ['Working days', ({ availability }) => {
+    const days = Array.isArray(availability?.days) ? availability.days : [];
+    return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].filter(day => days.includes(day)).join(', ') || 'Not listed';
+  }],
+  ['Availability', ({ availability }) => typeof availability?.isAvailable !== 'boolean'
+    ? 'Unknown' : availability.isAvailable ? 'Available' : 'Unavailable'],
+];
+
 export function ServiceMarketplace() {
+  const [comparisonIds, setComparisonIds] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const compareButton = useRef<HTMLButtonElement>(null);
+  const comparisonHeading = useRef<HTMLHeadingElement>(null);
   const { scope, ids, temporary } = useVendorFavorites();
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [search, setSearch] = useState('');
@@ -207,6 +231,28 @@ export function ServiceMarketplace() {
     sortOrder
   );
   const sortingByPrice = sortOrder === 'price-asc' || sortOrder === 'price-desc';
+  const selected = comparisonIds.flatMap(id => {
+    const vendor = displayedVendors.find(v => v._id === id && v.isActive);
+    return vendor ? [vendor] : [];
+  });
+  const ready = !isLoading && !isError;
+  const showComparison = ready && expanded && selected.length >= 2;
+
+  // Keep selection order across sorts. Only reconcile against successful results.
+  useEffect(() => {
+    if (ready && selected.length !== comparisonIds.length) {
+      setComparisonIds(selected.map(v => v._id));
+      if (selected.length < 2) setExpanded(false);
+    }
+  }, [ready, selected, comparisonIds.length]);
+
+  function toggleComparison(id: string) {
+    const removing = comparisonIds.includes(id);
+    if (removing && comparisonIds.length <= 2) setExpanded(false);
+    setComparisonIds(current => current.includes(id)
+      ? current.filter(value => value !== id)
+      : current.length < 3 ? [...current, id] : current);
+  }
   const hasFilters = Boolean(
     favoritesOnly || search || selectedCategory || maxPrice || minRating || availableOnly || rankedVendors || aiClassification
   );
@@ -457,6 +503,77 @@ export function ServiceMarketplace() {
       </section>
 
       {/* Vendor Grid */}
+      {ready && (
+        <section className="surface-card rounded-2xl p-4 text-sm text-[#0F1E36]"
+          aria-labelledby="comparison-heading"
+          onKeyDown={event => {
+            if (showComparison && event.key === 'Escape') {
+              setExpanded(false);
+              compareButton.current?.focus();
+            }
+          }}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="comparison-heading" ref={comparisonHeading} tabIndex={-1} className="font-bold">
+              Compare vendors <span aria-live="polite">({selected.length} of 3 selected)</span>
+            </h2>
+            <button type="button" ref={compareButton} disabled={selected.length < 2}
+              aria-expanded={showComparison} aria-controls="comparison-table"
+              onClick={() => setExpanded(!expanded)}
+              className="rounded-xl bg-[#1B4332] px-4 py-2 font-semibold text-white disabled:opacity-50">
+              {showComparison ? 'Close comparison' : 'Compare'}
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-slate-600">
+            Select two or three vendors. Vendors hidden by filters are removed from comparison.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {selected.map(v => (
+              <button key={v._id} type="button" aria-label={`Remove ${v.businessName} from comparison`}
+                className="max-w-full break-words rounded-xl bg-[#EBF2ED] px-3 py-2 font-semibold text-[#1B4332]"
+                onClick={() => {
+                  toggleComparison(v._id);
+                  comparisonHeading.current?.focus();
+                }}>
+                {v.businessName} <span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+          <div id="comparison-table" hidden={!showComparison}>
+            {showComparison && (
+              <>
+                <p className="my-3 text-slate-600">Base prices are estimates. Different pricing units can lead to different final costs.</p>
+                <div role="region" aria-label="Vendor comparison" tabIndex={0} className="overflow-x-auto rounded-xl border border-[#DFDDD4]">
+                  <table className="w-full text-left text-sm">
+                    <caption className="sr-only">Selected vendors side by side</caption>
+                    <thead className="bg-[#EBF2ED]">
+                      <tr>
+                        <th scope="col" className="sticky left-0 bg-[#EBF2ED] p-3">Vendor</th>
+                        {selected.map(v => (
+                          <th key={v._id} scope="col" className="min-w-40 p-3 [overflow-wrap:anywhere]">
+                            <Link className="text-[#1B4332] underline" to={`/resident/vendors/${v._id}`}
+                              state={{ problemDescription: problemText, aiDetectedCategory: aiClassification?.category }}>
+                              {v.businessName}
+                            </Link>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[['Category', categoryName] as const, ...comparisonRows].map(([label, value]) => (
+                        <tr key={label} className="border-t border-[#EFECE4]">
+                          <th scope="row" className="sticky left-0 bg-[#F7F6F2] p-3">{label}</th>
+                          {selected.map(v => <td key={v._id} className="p-3">{value(v) || 'Not listed'}</td>)}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
       {isLoading ? (
         <LoadingState rows={4} />
       ) : isError ? (
@@ -514,6 +631,12 @@ export function ServiceMarketplace() {
                     <h3 className="min-w-0 break-words text-base font-bold text-[#0F1E36]">{v.businessName}</h3>
                     <FavoriteButton vendor={v} />
                   </div>
+                  <label className="inline-flex items-center gap-2 py-2 text-sm font-medium text-[#1B4332]">
+                    <input type="checkbox" checked={comparisonIds.includes(v._id)}
+                      disabled={!v.isActive || (selected.length >= 3 && !comparisonIds.includes(v._id))}
+                      onChange={() => toggleComparison(v._id)} className="h-4 w-4 accent-[#1B4332]" />
+                    Compare<span className="sr-only"> {v.businessName}</span>
+                  </label>
                   <p className="mt-1.5 text-sm text-slate-600 line-clamp-2 leading-relaxed">
                     {v.description}
                   </p>
