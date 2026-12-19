@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
+import { useDirectoryMutation } from './ManageUnitsPage';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Plus, Trash2 } from 'lucide-react';
 import { api, getApiErrorMessage, type UnitItem } from '../../services/api';
@@ -24,7 +26,10 @@ interface ResidentRecord {
 }
 
 export function ManageResidentsPage() {
-  const queryClient = useQueryClient();
+  return <AdminScope page={Residents} />;
+}
+
+function Residents({ scope }: { scope: string }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ResidentRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ResidentRecord | null>(null);
@@ -36,22 +41,23 @@ export function ManageResidentsPage() {
   const [error, setError] = useState('');
 
   const { data: residents = [], isLoading, isError } = useQuery<ResidentRecord[]>({
-    queryKey: ['admin-residents'],
-    queryFn: async () => {
-      const res = await api.get('/residents');
+    queryKey: ['admin-residents', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/residents', { signal });
       return res.data.data;
     },
   });
 
   const { data: units = [] } = useQuery<UnitItem[]>({
-    queryKey: ['units'],
-    queryFn: async () => {
-      const res = await api.get('/units');
+    queryKey: ['units', scope],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/units', { signal });
       return res.data.data;
     },
   });
 
-  const saveMutation = useMutation({
+  const saveMutation = useDirectoryMutation(scope, 'admin-residents', 'save', {
+    invalidate: ['units', 'admin-analytics'],
     mutationFn: async () => {
       if (editing) {
         const res = await api.put(`/residents/${editing._id}`, { fullName, phone, unitId });
@@ -60,10 +66,7 @@ export function ManageResidentsPage() {
       const res = await api.post('/residents', { fullName, email, phone, unitId });
       return res.data.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-residents'] });
-      await queryClient.invalidateQueries({ queryKey: ['units'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-analytics'] });
+    onSuccess: () => {
       setModalOpen(false);
       setEditing(null);
       setError('');
@@ -71,28 +74,25 @@ export function ManageResidentsPage() {
     onError: (err) => setError(getApiErrorMessage(err)),
   });
 
-  const deleteMutation = useMutation({
+  const deleteMutation = useDirectoryMutation<string>(scope, 'admin-residents', 'delete', {
+    invalidate: ['units', 'admin-analytics'],
     mutationFn: async (id: string) => {
       await api.delete(`/residents/${id}`);
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-residents'] });
-      await queryClient.invalidateQueries({ queryKey: ['units'] });
+    onSuccess: () => {
       setDeleteTarget(null);
     },
   });
 
-  const toggleNotifMutation = useMutation({
+  const toggleNotifMutation = useDirectoryMutation<ResidentRecord>(scope, 'admin-residents', 'toggleNotif', {
     mutationFn: async (r: ResidentRecord) => {
       const nextVal = r.emailNotificationsEnabled === false;
       await api.put(`/residents/${r._id}`, { emailNotificationsEnabled: nextVal });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin-residents'] });
-    },
   });
 
   const openCreate = () => {
+    saveMutation.newEditor();
     setEditing(null);
     setFullName('');
     setEmail('');
@@ -103,6 +103,7 @@ export function ManageResidentsPage() {
   };
 
   const openEdit = (r: ResidentRecord) => {
+    saveMutation.newEditor();
     setEditing(r);
     setFullName(r.fullName);
     setEmail(r.email);
@@ -146,6 +147,7 @@ export function ManageResidentsPage() {
           return (
             <button
               type="button"
+              disabled={toggleNotifMutation.isPending}
               onClick={() => toggleNotifMutation.mutate(row.original)}
               className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                 enabled
@@ -172,7 +174,7 @@ export function ManageResidentsPage() {
             </button>
             <button
               type="button"
-              onClick={() => setDeleteTarget(row.original)}
+              onClick={() => { deleteMutation.newEditor(); setDeleteTarget(row.original); }}
               aria-label={`Remove ${row.original.fullName}`}
               className="rounded-lg border border-red-200 p-1.5 text-red-700 hover:bg-red-50 transition-colors"
             >
@@ -182,7 +184,7 @@ export function ManageResidentsPage() {
         ),
       },
     ],
-    [toggleNotifMutation]
+    [toggleNotifMutation, saveMutation, deleteMutation]
   );
 
   return (
