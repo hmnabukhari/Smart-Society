@@ -173,3 +173,47 @@ export function validatePasswordChangeInput(
   }
   return { valid: true };
 }
+
+export function getPasswordStrengthChecks(password: string): {
+  minLength: boolean;
+  hasUppercase: boolean;
+  hasLowercase: boolean;
+  hasNumber: boolean;
+} {
+  return {
+    minLength: password.length >= 8,
+    hasUppercase: /[A-Z]/.test(password),
+    hasLowercase: /[a-z]/.test(password),
+    hasNumber: /[0-9]/.test(password),
+  };
+}
+
+export function validatePasswordResetInput(
+  newPassword: string,
+  confirmPassword: string
+): { valid: boolean; message?: string } {
+  if (!newPassword) {
+    return { valid: false, message: 'New password is required.' };
+  }
+  if (newPassword.length > 128) {
+    return { valid: false, message: 'New password must not exceed 128 characters.' };
+  }
+  const checks = getPasswordStrengthChecks(newPassword);
+  if (!checks.minLength) {
+    return { valid: false, message: 'Password must be at least 8 characters long.' };
+  }
+  if (!checks.hasUppercase) {
+    return { valid: false, message: 'Password must include at least one uppercase letter.' };
+  }
+  if (!checks.hasLowercase) {
+    return { valid: false, message: 'Password must include at least one lowercase letter.' };
+  }
+  if (!checks.hasNumber) {
+    return { valid: false, message: 'Password must include at least one number.' };
+  }
+  if (newPassword !== confirmPassword) {
+    return { valid: false, message: 'New password and confirm password do not match.' };
+  }
+  return { valid: true };
+}
+

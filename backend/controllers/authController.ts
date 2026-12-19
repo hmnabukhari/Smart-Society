@@ -1,11 +1,13 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { User } from '../models/User';
 import { Resident } from '../models/Resident';
 import { Vendor } from '../models/Vendor';
 import { Unit } from '../models/Unit';
 import { Society } from '../models/Society';
+import { PasswordResetToken } from '../models/PasswordResetToken';
 import {
   getJwtSecret,
   signAuthToken,
@@ -13,11 +15,15 @@ import {
   type JwtPayload,
 } from '../middleware/authMiddleware';
 import { processImageUpload } from '../services/uploadService';
-import { validatePasswordChangeInput } from '../utils/validationRules';
+import {
+  validatePasswordChangeInput,
+  validatePasswordResetInput,
+} from '../utils/validationRules';
 import {
   isBrevoConfigured,
   notifyPasswordChanged,
   notifyResidentWelcome,
+  sendPasswordResetEmail,
 } from '../services/emailService';
 
 function setSessionCookie(res: Response, token: string): void {
@@ -442,3 +448,268 @@ export async function updateSocietyNotificationPreference(
     },
   });
 }
+
+export const PASSWORD_RESET_TOKEN_TTL_MINUTES = 30;
+export const GENERIC_FORGOT_PASSWORD_MESSAGE =
+  'If an account matches that email address, we have sent a password reset link. Please check your inbox and spam folder.';
+
+export function generatePasswordResetToken(): { rawToken: string; tokenHash: string } {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashPasswordResetToken(rawToken);
+  return { rawToken, tokenHash };
+}
+
+export function hashPasswordResetToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+export function isWellFormedResetToken(rawToken: string): boolean {
+  return /^[a-f0-9]{64}$/i.test(rawToken);
+}
+
+function parseSafeOrigin(candidate: string | undefined): string {
+  const trimmed = candidate?.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function resolveResetBaseUrl(originHeader?: string): string {
+  const configuredAppUrl = parseSafeOrigin(process.env.APP_URL);
+  if (configuredAppUrl) return configuredAppUrl;
+
+  const frontendUrls = String(process.env.FRONTEND_URL || '')
+    .split(',')
+    .map((entry) => parseSafeOrigin(entry))
+    .find(Boolean);
+  if (frontendUrls) return frontendUrls;
+
+  // Azure App Service automatically sets WEBSITE_HOSTNAME (e.g. app.azurewebsites.net)
+  const azureHost = process.env.WEBSITE_HOSTNAME?.trim();
+  if (azureHost && /^[a-z0-9.-]+$/i.test(azureHost)) {
+    return `https://${azureHost}`;
+  }
+
+  // Allow localhost origins only during local development
+  const requestOrigin = parseSafeOrigin(originHeader);
+  if (requestOrigin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin)) {
+    return requestOrigin;
+  }
+
+  return 'http://localhost:3000';
+}
+
+export async function requestPasswordReset(req: Request, res: Response): Promise<void> {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+
+  try {
+    const user = await User.findOne({ email }).select('_id fullName email isActive').lean();
+
+    if (user && user.isActive) {
+      const { rawToken, tokenHash } = generatePasswordResetToken();
+      const expiresAt = new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MINUTES * 60 * 1000);
+
+      // Invalidate any previously issued unused reset tokens for this account
+      await PasswordResetToken.updateMany(
+        { userId: user._id, usedAt: null },
+        { $set: { usedAt: new Date() } }
+      );
+
+      await PasswordResetToken.create({
+        userId: user._id,
+        tokenHash,
+        expiresAt,
+        usedAt: null,
+      });
+
+      const baseUrl = resolveResetBaseUrl(req.get('origin'));
+      const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+      // Dispatch asynchronously so response timing and errors do not leak whether an email exists
+      void sendPasswordResetEmail({
+        email: user.email,
+        fullName: user.fullName,
+        resetUrl,
+        expiresInMinutes: PASSWORD_RESET_TOKEN_TTL_MINUTES,
+      }).catch((err) => {
+        console.warn('Password reset email dispatch error:', err instanceof Error ? err.message : err);
+      });
+    }
+  } catch (err) {
+    console.error('Forgot password request error:', err instanceof Error ? err.message : err);
+  }
+
+  res.json({
+    success: true,
+    message: GENERIC_FORGOT_PASSWORD_MESSAGE,
+  });
+}
+
+export async function verifyPasswordResetToken(req: Request, res: Response): Promise<void> {
+  const rawToken = String(req.query?.token || '').trim();
+  if (!isWellFormedResetToken(rawToken)) {
+    res.status(400).json({
+      success: false,
+      valid: false,
+      reason: 'invalid',
+      message: 'This password reset link is invalid. Please request a new one.',
+    });
+    return;
+  }
+
+  const tokenHash = hashPasswordResetToken(rawToken);
+  const record = await PasswordResetToken.findOne({ tokenHash })
+    .select('expiresAt usedAt')
+    .lean<{ expiresAt: Date; usedAt?: Date | null }>();
+
+  if (!record) {
+    res.status(400).json({
+      success: false,
+      valid: false,
+      reason: 'invalid',
+      message: 'This password reset link is invalid or has expired. Please request a new one.',
+    });
+    return;
+  }
+
+  if (record.usedAt) {
+    res.status(400).json({
+      success: false,
+      valid: false,
+      reason: 'used',
+      message: 'This password reset link has already been used. Please request a new one.',
+    });
+    return;
+  }
+
+  if (new Date(record.expiresAt).getTime() <= Date.now()) {
+    res.status(400).json({
+      success: false,
+      valid: false,
+      reason: 'expired',
+      message: 'This password reset link has expired. Please request a new one.',
+    });
+    return;
+  }
+
+  res.json({
+    success: true,
+    valid: true,
+  });
+}
+
+export async function resetPassword(req: Request, res: Response): Promise<void> {
+  const rawToken = String(req.body?.token || '').trim();
+  const newPassword = String(req.body?.newPassword || '');
+  const confirmPassword = String(req.body?.confirmPassword || '');
+
+  if (!isWellFormedResetToken(rawToken)) {
+    res.status(400).json({
+      success: false,
+      message: 'This password reset link is invalid. Please request a new one.',
+    });
+    return;
+  }
+
+  const validation = validatePasswordResetInput(newPassword, confirmPassword);
+  if (!validation.valid) {
+    res.status(400).json({
+      success: false,
+      message: validation.message,
+    });
+    return;
+  }
+
+  const tokenHash = hashPasswordResetToken(rawToken);
+  const existingRecord = await PasswordResetToken.findOne({ tokenHash })
+    .select('_id userId expiresAt usedAt')
+    .lean<{ _id: unknown; userId: unknown; expiresAt: Date; usedAt?: Date | null }>();
+
+  if (!existingRecord) {
+    res.status(400).json({
+      success: false,
+      message: 'This password reset link is invalid or has expired. Please request a new one.',
+    });
+    return;
+  }
+
+  if (existingRecord.usedAt) {
+    res.status(400).json({
+      success: false,
+      message: 'This password reset link has already been used. Please request a new one.',
+    });
+    return;
+  }
+
+  if (new Date(existingRecord.expiresAt).getTime() <= Date.now()) {
+    res.status(400).json({
+      success: false,
+      message: 'This password reset link has expired. Please request a new one.',
+    });
+    return;
+  }
+
+  const user = await User.findById(existingRecord.userId).select('+passwordHash');
+  if (!user || !user.isActive) {
+    res.status(400).json({
+      success: false,
+      message: 'This password reset link is no longer valid. Please request a new one.',
+    });
+    return;
+  }
+
+  // Check before consuming token so the user can choose a different password without requesting a new email
+  const isSameAsCurrent = await bcrypt.compare(newPassword, user.passwordHash);
+  if (isSameAsCurrent) {
+    res.status(400).json({
+      success: false,
+      message: 'Please choose a new password that is different from your current password.',
+    });
+    return;
+  }
+
+  // Atomically consume the reset token to prevent concurrent double-use
+  const now = new Date();
+  const consumed = await PasswordResetToken.findOneAndUpdate(
+    { _id: existingRecord._id, usedAt: null, expiresAt: { $gt: now } },
+    { $set: { usedAt: now } },
+    { returnDocument: 'after' }
+  );
+
+  if (!consumed) {
+    res.status(400).json({
+      success: false,
+      message: 'This password reset link has already been used or has expired. Please request a new one.',
+    });
+    return;
+  }
+
+  user.passwordHash = await bcrypt.hash(newPassword, 10);
+  await user.save();
+
+  // Invalidate any other open reset tokens for this user
+  await PasswordResetToken.updateMany(
+    { userId: user._id, usedAt: null },
+    { $set: { usedAt: now } }
+  );
+
+  void notifyPasswordChanged({
+    societyId: String(user.societyId),
+    userId: String(user._id),
+    email: user.email,
+    fullName: user.fullName,
+  }).catch((err) => console.warn('Password changed alert email error:', err));
+
+  res.json({
+    success: true,
+    message: 'Your password has been reset successfully. You can now sign in with your new password.',
+  });
+}
+

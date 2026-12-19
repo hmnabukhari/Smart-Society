@@ -4,11 +4,13 @@ import crypto from 'crypto';
 import {
   canTransitionBookingStatus,
   detectEmergencyComplaint,
+  getPasswordStrengthChecks,
   isDayAvailable,
   isSafeImageUrl,
   normalizeComplaintCategory,
   normalizeComplaintPriority,
   validatePasswordChangeInput,
+  validatePasswordResetInput,
 } from './validationRules';
 import { rankVendors, type CandidateVendor } from '../services/recommendationService';
 import { escapeHtml, shouldDeliverNotification } from '../services/emailService';
@@ -28,6 +30,12 @@ import {
   type RawBodyRequest,
   type WebhookLogRecord,
 } from '../controllers/chatwootController';
+import {
+  generatePasswordResetToken,
+  hashPasswordResetToken,
+  isWellFormedResetToken,
+  resolveResetBaseUrl,
+} from '../controllers/authController';
 import { classifyGeminiSupportError } from '../services/aiService';
 import type { Request, Response } from 'express';
 
@@ -736,5 +744,66 @@ test('createWebsiteAssistantHandler preserves resident/vendor context, history, 
     assert.equal(ctx.getBody().offerHumanSupport, true);
   }
 });
+
+test('validatePasswordResetInput enforces strong password requirements and matching confirmation', () => {
+  assert.equal(validatePasswordResetInput('', '').valid, false);
+  assert.equal(validatePasswordResetInput('Short1A', 'Short1A').valid, false);
+  assert.equal(validatePasswordResetInput('alllower123', 'alllower123').valid, false);
+  assert.equal(validatePasswordResetInput('ALLUPPER123', 'ALLUPPER123').valid, false);
+  assert.equal(validatePasswordResetInput('NoNumbersHere', 'NoNumbersHere').valid, false);
+  assert.equal(validatePasswordResetInput('StrongPass1', 'DifferentPass1').valid, false);
+  assert.equal(validatePasswordResetInput('StrongPass1', 'StrongPass1').valid, true);
+
+  const checks = getPasswordStrengthChecks('StrongPass1');
+  assert.deepEqual(checks, {
+    minLength: true,
+    hasUppercase: true,
+    hasLowercase: true,
+    hasNumber: true,
+  });
+});
+
+test('password reset tokens are unique, SHA-256 hashed, validated, and base URL ignores untrusted origins', () => {
+  const first = generatePasswordResetToken();
+  const second = generatePasswordResetToken();
+
+  assert.notEqual(first.rawToken, second.rawToken);
+  assert.notEqual(first.rawToken, first.tokenHash);
+  assert.equal(first.tokenHash, hashPasswordResetToken(first.rawToken));
+  assert.equal(isWellFormedResetToken(first.rawToken), true);
+  assert.equal(isWellFormedResetToken('short-token'), false);
+  assert.equal(isWellFormedResetToken('z'.repeat(64)), false);
+
+  const savedAppUrl = process.env.APP_URL;
+  const savedFrontendUrl = process.env.FRONTEND_URL;
+  const savedAzureHost = process.env.WEBSITE_HOSTNAME;
+  try {
+    delete process.env.APP_URL;
+    delete process.env.FRONTEND_URL;
+    delete process.env.WEBSITE_HOSTNAME;
+
+    // Untrusted external Origin must be ignored
+    assert.equal(resolveResetBaseUrl('https://evil.example'), 'http://localhost:3000');
+
+    // Local dev origin is allowed when APP_URL is unset
+    assert.equal(resolveResetBaseUrl('http://localhost:5173'), 'http://localhost:5173');
+
+    // Azure WEBSITE_HOSTNAME is used automatically when APP_URL is unset
+    process.env.WEBSITE_HOSTNAME = 'smartsociety-demo.westus3-01.azurewebsites.net';
+    assert.equal(resolveResetBaseUrl('https://evil.example'), 'https://smartsociety-demo.westus3-01.azurewebsites.net');
+
+    // Explicit APP_URL takes priority
+    process.env.APP_URL = 'https://portal.smartsociety.edu/';
+    assert.equal(resolveResetBaseUrl('https://evil.example'), 'https://portal.smartsociety.edu');
+  } finally {
+    if (savedAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = savedAppUrl;
+    if (savedFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = savedFrontendUrl;
+    if (savedAzureHost === undefined) delete process.env.WEBSITE_HOSTNAME;
+    else process.env.WEBSITE_HOSTNAME = savedAzureHost;
+  }
+});
+
 
 

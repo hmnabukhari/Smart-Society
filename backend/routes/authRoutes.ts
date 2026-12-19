@@ -8,13 +8,16 @@ import {
   login,
   logout,
   registerResident,
+  requestPasswordReset,
+  resetPassword,
   updateMyNotificationPreference,
   updateMyProfile,
   updateSocietyNotificationPreference,
+  verifyPasswordResetToken,
 } from '../controllers/authController';
 import { authorize, protect } from '../middleware/authMiddleware';
 import { validateRequest } from '../middleware/validateMiddleware';
-import { authLimiter } from '../middleware/rateLimitMiddleware';
+import { authLimiter, passwordResetLimiter } from '../middleware/rateLimitMiddleware';
 
 const router = Router();
 
@@ -46,6 +49,32 @@ router.post(
 );
 
 router.post('/logout', logout);
+
+router.post(
+  '/forgot-password',
+  passwordResetLimiter,
+  [body('email').isEmail().normalizeEmail().withMessage('Please enter a valid email address.')],
+  validateRequest,
+  requestPasswordReset
+);
+
+router.get('/reset-password/verify', passwordResetLimiter, verifyPasswordResetToken);
+
+router.post(
+  '/reset-password',
+  passwordResetLimiter,
+  [
+    body('token').isString().trim().isLength({ min: 64, max: 64 }).withMessage('Invalid password reset link.'),
+    body('newPassword')
+      .isString()
+      .isLength({ min: 8, max: 128 })
+      .withMessage('Password must be 8–128 characters.'),
+    body('confirmPassword').isString().notEmpty().withMessage('Please confirm your new password.'),
+  ],
+  validateRequest,
+  resetPassword
+);
+
 router.get('/me', protect, getMe);
 router.put(
   '/profile',
