@@ -1,59 +1,26 @@
-import React, { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React from 'react';
 import { CheckCircle2, Clock } from 'lucide-react';
-import { api, getApiErrorMessage, type VendorItem } from '../../services/api';
-import { ErrorBanner, LoadingState } from '../../components/common/CommonUI';
+import { api } from '../../services/api';
+import { ErrorBanner } from '../../components/common/CommonUI';
+import { VendorProfileData, useVendorEditor, type VendorEditorProps } from './VendorProfilePage';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function VendorAvailabilityPage() {
-  const queryClient = useQueryClient();
-  const [isAvailable, setIsAvailable] = useState(true);
-  const [days, setDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
-  const [startHour, setStartHour] = useState('09:00');
-  const [endHour, setEndHour] = useState('18:00');
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState('');
+  return <VendorProfileData editor={AvailabilityForm} />;
+}
 
-  const { data: vendor, isLoading } = useQuery<VendorItem>({
-    queryKey: ['vendor-me'],
-    queryFn: async () => {
-      const res = await api.get('/vendors/me/profile');
-      return res.data.data;
-    },
-  });
-
-  useEffect(() => {
-    if (vendor?.availability) {
-      setIsAvailable(vendor.availability.isAvailable);
-      setDays(vendor.availability.days || []);
-      setStartHour(vendor.availability.startHour || '09:00');
-      setEndHour(vendor.availability.endHour || '18:00');
-    }
-  }, [vendor]);
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.patch('/vendors/me/availability', {
-        isAvailable,
-        days,
-        startHour,
-        endHour,
-      });
-      return res.data.data;
-    },
-    onSuccess: async () => {
-      setError('');
-      setSaved(true);
-      await queryClient.invalidateQueries({ queryKey: ['vendor-me'] });
-      await queryClient.invalidateQueries({ queryKey: ['vendor-analytics'] });
-    },
-    onError: (err) => setError(getApiErrorMessage(err)),
-  });
+function AvailabilityForm({ scope, vendor }: VendorEditorProps) {
+  const { values, edit, submit, pending, saved, error, setError } = useVendorEditor(scope, 'availability', {
+    isAvailable: vendor.availability?.isAvailable ?? true,
+    days: vendor.availability ? vendor.availability.days || [] : DAYS.slice(0, 6),
+    startHour: vendor.availability?.startHour || '09:00',
+    endHour: vendor.availability?.endHour || '18:00',
+  }, fields => api.patch('/vendors/me/availability', fields));
+  const { isAvailable, days, startHour, endHour } = values;
 
   const toggleDay = (day: string) => {
-    setSaved(false);
-    setDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
+    edit({ days: days.includes(day) ? days.filter(d => d !== day) : [...days, day] });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -62,10 +29,8 @@ export function VendorAvailabilityPage() {
       setError('Select at least one working day.');
       return;
     }
-    mutation.mutate();
+    submit();
   };
-
-  if (isLoading) return <LoadingState rows={3} />;
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -103,10 +68,7 @@ export function VendorAvailabilityPage() {
             <input
               type="checkbox"
               checked={isAvailable}
-              onChange={(e) => {
-                setSaved(false);
-                setIsAvailable(e.target.checked);
-              }}
+              onChange={(e) => edit({ isAvailable: e.target.checked })}
               className="h-5 w-5 rounded border-[#D5D1C7] text-[#1B4332]"
             />
             <span className={`text-sm font-bold ${isAvailable ? 'text-[#1B4332]' : 'text-slate-600'}`}>
@@ -147,10 +109,7 @@ export function VendorAvailabilityPage() {
               id="start-hr"
               type="time"
               value={startHour}
-              onChange={(e) => {
-                setSaved(false);
-                setStartHour(e.target.value);
-              }}
+              onChange={(e) => edit({ startHour: e.target.value })}
               className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
@@ -162,10 +121,7 @@ export function VendorAvailabilityPage() {
               id="end-hr"
               type="time"
               value={endHour}
-              onChange={(e) => {
-                setSaved(false);
-                setEndHour(e.target.value);
-              }}
+              onChange={(e) => edit({ endHour: e.target.value })}
               className="w-full rounded-xl border border-[#D5D1C7] bg-white px-3.5 py-2.5 text-sm text-[#0F1E36]"
             />
           </div>
@@ -173,10 +129,10 @@ export function VendorAvailabilityPage() {
 
         <button
           type="submit"
-          disabled={mutation.isPending}
+          disabled={pending}
           className="rounded-xl bg-[#1B4332] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#143326] disabled:opacity-60 transition-colors"
         >
-          {mutation.isPending ? 'Saving...' : 'Save Schedule'}
+          {pending ? 'Saving...' : 'Save Schedule'}
         </button>
       </form>
     </div>
