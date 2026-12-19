@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
 import { CheckCircle2, MailCheck } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -14,16 +15,22 @@ interface NotificationSettingsResponse {
 }
 
 export function AdminSettingsPage() {
+  return <AdminScope page={Settings} />;
+}
+
+function Settings({ scope }: { scope: string }) {
   const { society, refreshSession } = useAuth();
   const queryClient = useQueryClient();
-  const [savingSociety, setSavingSociety] = useState(false);
+  const queryKey = ['notification-settings', scope];
+  const mutationKey = ['society-notifications', scope];
+  const savingSociety = useIsMutating({ mutationKey }) > 0;
   const [societyError, setSocietyError] = useState('');
   const [societyFeedback, setSocietyFeedback] = useState('');
 
   const { data: settings } = useQuery<NotificationSettingsResponse>({
-    queryKey: ['notification-settings'],
-    queryFn: async () => {
-      const res = await api.get('/auth/notifications');
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/auth/notifications', { signal });
       return res.data.data;
     },
   });
@@ -31,27 +38,39 @@ export function AdminSettingsPage() {
   const societyEnabled =
     settings?.societyEmailNotificationsEnabled ?? society?.emailNotificationsEnabled !== false;
 
-  const handleToggleSociety = async () => {
-    setSocietyError('');
-    setSocietyFeedback('');
-    setSavingSociety(true);
-    try {
-      const nextValue = !societyEnabled;
+  // AuthContext removes the original entry even if the next login reuses its key.
+  const currentQuery = () => queryClient.getQueryCache().find({ queryKey });
+  const toggle = useMutation({
+    mutationKey,
+    retry: false,
+    networkMode: 'always',
+    onMutate: currentQuery,
+    mutationFn: async (nextValue: boolean) => {
       const res = await api.patch('/auth/society-notifications', {
         emailNotificationsEnabled: nextValue,
       });
-      await Promise.all([
-        refreshSession(),
-        queryClient.invalidateQueries({ queryKey: ['notification-settings'] }),
-      ]);
+      return res.data?.message;
+    },
+    onSuccess: async (message, nextValue, owner) => {
+      if (!owner || currentQuery() !== owner) return;
+      await refreshSession();
+      if (currentQuery() !== owner) return;
+      await queryClient.invalidateQueries({ queryKey });
+      if (currentQuery() !== owner) return;
       setSocietyFeedback(
-        res.data?.message || `Society-wide email notifications turned ${nextValue ? 'ON' : 'OFF'}.`
+        message || `Society-wide email notifications turned ${nextValue ? 'ON' : 'OFF'}.`
       );
-    } catch (err) {
-      setSocietyError(getApiErrorMessage(err));
-    } finally {
-      setSavingSociety(false);
-    }
+    },
+    onError: (err, _, owner) => {
+      if (owner && currentQuery() === owner) setSocietyError(getApiErrorMessage(err));
+    },
+  });
+
+  const handleToggleSociety = () => {
+    if (queryClient.isMutating({ mutationKey })) return;
+    setSocietyError('');
+    setSocietyFeedback('');
+    toggle.mutate(!societyEnabled);
   };
 
   return (

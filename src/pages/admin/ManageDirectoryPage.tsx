@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { AdminScope } from './AdminDashboard';
+import { useDirectoryMutation } from './ManageUnitsPage';
 import { Dumbbell, GraduationCap, Plus, Stethoscope, Trash2 } from 'lucide-react';
 import { api, getApiErrorMessage } from '../../services/api';
 import { ErrorBanner, LoadingState, Modal } from '../../components/common/CommonUI';
@@ -7,7 +9,10 @@ import { ErrorBanner, LoadingState, Modal } from '../../components/common/Common
 type TabKey = 'doctors' | 'tutors' | 'gyms';
 
 export function ManageDirectoryPage() {
-  const queryClient = useQueryClient();
+  return <AdminScope page={Directory} />;
+}
+
+function Directory({ scope }: { scope: string }) {
   const [tab, setTab] = useState<TabKey>('doctors');
   const [modalOpen, setModalOpen] = useState(false);
   const [error, setError] = useState('');
@@ -21,21 +26,21 @@ export function ManageDirectoryPage() {
   const [fieldF, setFieldF] = useState('');
 
   const { data: doctors = [], isLoading: docLoading } = useQuery<Array<Record<string, unknown>>>({
-    queryKey: ['doctors'],
-    queryFn: async () => (await api.get('/doctors')).data.data,
+    queryKey: ['doctors', scope],
+    queryFn: async ({ signal }) => (await api.get('/doctors', { signal })).data.data,
   });
 
   const { data: tutors = [], isLoading: tutLoading } = useQuery<Array<Record<string, unknown>>>({
-    queryKey: ['tutors'],
-    queryFn: async () => (await api.get('/tutors')).data.data,
+    queryKey: ['tutors', scope],
+    queryFn: async ({ signal }) => (await api.get('/tutors', { signal })).data.data,
   });
 
   const { data: gyms = [], isLoading: gymLoading } = useQuery<Array<Record<string, unknown>>>({
-    queryKey: ['gyms'],
-    queryFn: async () => (await api.get('/gyms')).data.data,
+    queryKey: ['gyms', scope],
+    queryFn: async ({ signal }) => (await api.get('/gyms', { signal })).data.data,
   });
 
-  const createMutation = useMutation({
+  const createMutation = useDirectoryMutation(scope, tab, 'create', {
     mutationFn: async () => {
       if (tab === 'doctors') {
         await api.post('/doctors', {
@@ -69,8 +74,7 @@ export function ManageDirectoryPage() {
         });
       }
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: [tab] });
+    onSuccess: () => {
       setModalOpen(false);
       setFieldA('');
       setFieldB('');
@@ -83,16 +87,14 @@ export function ManageDirectoryPage() {
     onError: (err) => setError(getApiErrorMessage(err)),
   });
 
-  const deleteMutation = useMutation({
+  const deleteMutation = useDirectoryMutation<{ kind: TabKey; id: string }>(scope, tab, 'delete', {
     mutationFn: async ({ kind, id }: { kind: TabKey; id: string }) => {
       await api.delete(`/${kind}/${id}`);
-    },
-    onSuccess: async (_, vars) => {
-      await queryClient.invalidateQueries({ queryKey: [vars.kind] });
     },
   });
 
   const openModal = () => {
+    createMutation.newEditor();
     setError('');
     setFieldA('');
     setFieldB('');
@@ -167,6 +169,7 @@ export function ManageDirectoryPage() {
                 </div>
                 <button
                   type="button"
+                  disabled={deleteMutation.isPending}
                   onClick={() => deleteMutation.mutate({ kind: 'doctors', id: String(d._id) })}
                   aria-label={`Delete ${String(d.name)}`}
                   className="self-start rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
@@ -196,6 +199,7 @@ export function ManageDirectoryPage() {
                 </div>
                 <button
                   type="button"
+                  disabled={deleteMutation.isPending}
                   onClick={() => deleteMutation.mutate({ kind: 'tutors', id: String(t._id) })}
                   aria-label={`Delete ${String(t.name)}`}
                   className="self-start rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
@@ -223,6 +227,7 @@ export function ManageDirectoryPage() {
                 </div>
                 <button
                   type="button"
+                  disabled={deleteMutation.isPending}
                   onClick={() => deleteMutation.mutate({ kind: 'gyms', id: String(g._id) })}
                   aria-label={`Delete ${String(g.className)}`}
                   className="self-start rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700 transition-colors"
