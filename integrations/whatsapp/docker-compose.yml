@@ -1,0 +1,46 @@
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: smartsociety-waha
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      WHATSAPP_API_KEY: "${WAHA_API_KEY:?Set WAHA_API_KEY in .env}"
+      WHATSAPP_DEFAULT_ENGINE: "${WAHA_ENGINE:-WEBJS}"
+      WHATSAPP_HOOK_URL: "http://n8n:5678/webhook/waha-incoming"
+      WHATSAPP_HOOK_EVENTS: "message"
+      WHATSAPP_START_SESSION: "${WAHA_SESSION:-default}"
+      WHATSAPP_RESTART_ALL_SESSIONS: "true"
+      WAHA_DASHBOARD_ENABLED: "true"
+      WAHA_DASHBOARD_USERNAME: "${WAHA_DASHBOARD_USERNAME:-admin}"
+      WAHA_DASHBOARD_PASSWORD: "${WAHA_DASHBOARD_PASSWORD:?Set WAHA_DASHBOARD_PASSWORD in .env}"
+    volumes:
+      - waha_sessions:/app/.sessions
+    depends_on:
+      - n8n
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: smartsociety-n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      N8N_HOST: "localhost"
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: "http"
+      WEBHOOK_URL: "${N8N_WEBHOOK_URL:-http://localhost:5678/}"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      SMARTSOCIETY_API_URL: "${SMARTSOCIETY_API_URL:?Set SMARTSOCIETY_API_URL in .env}"
+      WHATSAPP_WEBHOOK_SECRET: "${WHATSAPP_WEBHOOK_SECRET:?Set WHATSAPP_WEBHOOK_SECRET in .env}"
+      WAHA_URL: "http://waha:3000"
+      WAHA_API_KEY: "${WAHA_API_KEY:?Set WAHA_API_KEY in .env}"
+      WAHA_SESSION: "${WAHA_SESSION:-default}"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n-workflow-smartsociety-whatsapp.json:/workflows/smartsociety-whatsapp.json:ro
+
+volumes:
+  waha_sessions:
+  n8n_data:

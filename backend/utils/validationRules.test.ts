@@ -37,6 +37,16 @@ import {
   resolveResetBaseUrl,
 } from '../controllers/authController';
 import { classifyGeminiSupportError } from '../services/aiService';
+import {
+  buildPhoneLookupRegex,
+  doPhonesMatch,
+  getPhoneSuffixForLookup,
+  isResumeAiCommand,
+  normalizePhoneDigits,
+  parseIncomingWhatsAppPayload,
+  verifyWhatsAppSecret,
+} from '../services/whatsappHelpers';
+import { createWhatsAppIncomingHandler } from '../controllers/whatsappController';
 import type { Request, Response } from 'express';
 
 test('detectEmergencyComplaint flags electrical sparks and safety hazards', () => {
@@ -802,6 +812,312 @@ test('password reset tokens are unique, SHA-256 hashed, validated, and base URL 
     else process.env.FRONTEND_URL = savedFrontendUrl;
     if (savedAzureHost === undefined) delete process.env.WEBSITE_HOSTNAME;
     else process.env.WEBSITE_HOSTNAME = savedAzureHost;
+  }
+});
+
+test('verifyWhatsAppSecret enforces fail-closed constant-time matching across header and query secrets', () => {
+  const secret = 'waha-n8n-shared-secret';
+
+  assert.equal(verifyWhatsAppSecret({ expectedSecret: '', headerSecret: secret }).valid, false);
+  assert.equal(verifyWhatsAppSecret({ expectedSecret: secret }).valid, false);
+  assert.equal(verifyWhatsAppSecret({ expectedSecret: secret, headerSecret: 'wrong' }).valid, false);
+  assert.equal(verifyWhatsAppSecret({ expectedSecret: secret, headerSecret: secret + 'x' }).valid, false);
+  assert.equal(verifyWhatsAppSecret({ expectedSecret: secret, headerSecret: secret }).valid, true);
+  assert.equal(verifyWhatsAppSecret({ expectedSecret: secret, querySecret: secret }).valid, true);
+});
+
+test('WhatsApp phone helpers normalize international/local formats and build safe digit-only lookup regexes', () => {
+  assert.equal(normalizePhoneDigits('923001234567@c.us'), '923001234567');
+  assert.equal(normalizePhoneDigits('+92 (300) 123-4567'), '923001234567');
+  assert.equal(getPhoneSuffixForLookup('923001234567'), '3001234567');
+  assert.equal(getPhoneSuffixForLookup('12345'), '');
+
+  assert.equal(doPhonesMatch('+92-300-1234567', '923001234567'), true);
+  assert.equal(doPhonesMatch('03001234567', '923001234567'), true);
+  assert.equal(doPhonesMatch('03119876543', '923001234567'), false);
+  assert.equal(doPhonesMatch('12345', '12345'), false);
+
+  const regex = buildPhoneLookupRegex('3001234567');
+  assert.ok(regex);
+  assert.equal(regex.test('+92 300-123 4567'), true);
+  assert.equal(regex.test('03001234567'), true);
+  assert.equal(regex.test('03001234568'), false);
+  assert.equal(buildPhoneLookupRegex('abc1234567'), null);
+  assert.equal(buildPhoneLookupRegex('12345'), null);
+
+  assert.equal(isResumeAiCommand('RESUME AI'), true);
+  assert.equal(isResumeAiCommand('/ai'), true);
+  assert.equal(isResumeAiCommand('reset'), true);
+  assert.equal(isResumeAiCommand('Can you check my invoice?'), false);
+});
+
+test('parseIncomingWhatsAppPayload supports WAHA and n8n payloads while filtering groups, broadcasts, outbound, and empty messages', () => {
+  const wahaRaw = parseIncomingWhatsAppPayload({
+    event: 'message',
+    session: 'default',
+    payload: {
+      id: 'waha_msg_1',
+      from: '923001234567@c.us',
+      fromMe: false,
+      body: 'What are gym timings?',
+      hasMedia: false,
+      _data: { notifyName: 'Zara' },
+    },
+  });
+  assert.equal(wahaRaw.ignore, false);
+  if (!wahaRaw.ignore) {
+    assert.equal(wahaRaw.chatId, '923001234567@c.us');
+    assert.equal(wahaRaw.phoneNormalized, '923001234567');
+    assert.equal(wahaRaw.messageId, 'waha_msg_1');
+    assert.equal(wahaRaw.session, 'default');
+    assert.equal(wahaRaw.text, 'What are gym timings?');
+    assert.equal(wahaRaw.contactName, 'Zara');
+    assert.equal(wahaRaw.hasAttachmentsOnly, false);
+  }
+
+  const n8nFlat = parseIncomingWhatsAppPayload({
+    from: '+923001234567',
+    text: 'Need plumbing help',
+    messageId: 'n8n_1',
+    senderName: 'Ali',
+    session: 'society-bot',
+  });
+  assert.equal(n8nFlat.ignore, false);
+  if (!n8nFlat.ignore) {
+    assert.equal(n8nFlat.chatId, '923001234567@c.us');
+    assert.equal(n8nFlat.session, 'society-bot');
+    assert.equal(n8nFlat.text, 'Need plumbing help');
+  }
+
+  const mediaOnly = parseIncomingWhatsAppPayload({
+    chatId: '923001234567@c.us',
+    text: '',
+    hasMedia: true,
+    messageId: 'media_1',
+  });
+  assert.equal(mediaOnly.ignore, false);
+  if (!mediaOnly.ignore) {
+    assert.equal(mediaOnly.hasAttachmentsOnly, true);
+  }
+
+  assert.equal(
+    parseIncomingWhatsAppPayload({ event: 'message.ack', payload: { from: '923001234567@c.us', body: 'hi' } }).ignore,
+    true
+  );
+  assert.equal(
+    parseIncomingWhatsAppPayload({ from: '923001234567@c.us', fromMe: true, text: 'Bot reply' }).ignore,
+    true
+  );
+  assert.equal(
+    parseIncomingWhatsAppPayload({ chatId: '120363000000@g.us', text: 'Group message' }).ignore,
+    true
+  );
+  assert.equal(
+    parseIncomingWhatsAppPayload({ chatId: 'status@broadcast', text: 'Status update' }).ignore,
+    true
+  );
+  assert.equal(
+    parseIncomingWhatsAppPayload({ chatId: '12345@newsletter', text: 'Channel post' }).ignore,
+    true
+  );
+  assert.equal(
+    parseIncomingWhatsAppPayload({ chatId: '923001234567@c.us', text: '   ', hasMedia: false }).ignore,
+    true
+  );
+});
+
+test('createWhatsAppIncomingHandler enforces auth, filtering, deduplication, phone matching, handoff pause/resume, and error propagation', async () => {
+  const secret = 'wa-webhook-test-secret';
+  const baseBody = {
+    event: 'message',
+    session: 'default',
+    payload: {
+      id: 'msg-100',
+      from: '923001234567@c.us',
+      fromMe: false,
+      body: 'How do I book an electrician?',
+      _data: { notifyName: 'Sara' },
+    },
+  };
+
+  // 1. Missing/wrong secret -> 401
+  {
+    const handler = createWhatsAppIncomingHandler({
+      isDbConnected: () => true,
+      getWebhookSecret: () => secret,
+    });
+    const ctx = createMockWebhookReqRes({ body: baseBody, headers: { 'x-whatsapp-secret': 'wrong' } });
+    await handler(ctx.req as unknown as Request, ctx.res);
+    assert.equal(ctx.getStatus(), 401);
+    assert.equal(ctx.getBody().shouldReply, false);
+  }
+
+  // 2. Group message -> 200 ignored with shouldReply:false
+  {
+    const handler = createWhatsAppIncomingHandler({
+      isDbConnected: () => true,
+      getWebhookSecret: () => secret,
+    });
+    const ctx = createMockWebhookReqRes({
+      body: { chatId: '120363000000@g.us', text: 'Hello group' },
+      headers: { 'x-whatsapp-secret': secret },
+    });
+    await handler(ctx.req as unknown as Request, ctx.res);
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(ctx.getBody().ignored, true);
+    assert.equal(ctx.getBody().shouldReply, false);
+  }
+
+  // 3. Matched resident phone -> sends role context, formats WhatsApp reply, persists history & messageId
+  {
+    let capturedRole = '';
+    let capturedChannel = '';
+    let savedFields: Record<string, unknown> | null = null;
+    const handler = createWhatsAppIncomingHandler({
+      isDbConnected: () => true,
+      getWebhookSecret: () => secret,
+      getPortalUrl: () => 'https://smartsociety.example',
+      findConversation: async () => null,
+      findUserByPhone: async () => ({
+        _id: '507f1f77bcf86cd799439099',
+        fullName: 'Sara Ahmed',
+        role: 'resident',
+        phone: '+92-300-1234567',
+      }),
+      generateReply: async (params) => {
+        capturedRole = params.userContext?.role || '';
+        capturedChannel = params.channel;
+        return {
+          reply: 'Open **Service Marketplace** in the portal to book an electrician.',
+          intent: 'booking_help',
+          confidence: 0.95,
+          needsHumanHandoff: false,
+          handoffReason: '',
+          aiSource: 'gemini',
+        };
+      },
+      saveConversation: async (_chatId, fields) => {
+        savedFields = fields;
+      },
+    });
+    const ctx = createMockWebhookReqRes({
+      body: baseBody,
+      headers: { 'x-whatsapp-secret': secret },
+    });
+    await handler(ctx.req as unknown as Request, ctx.res);
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(ctx.getBody().shouldReply, true);
+    assert.equal(capturedRole, 'resident');
+    assert.equal(capturedChannel, 'whatsapp');
+    assert.equal(ctx.getBody().reply, 'Open *Service Marketplace* in the portal to book an electrician.');
+    assert.equal(ctx.getBody().roleContext, 'resident');
+    assert.ok(savedFields);
+    const persisted = savedFields as Record<string, unknown>;
+    assert.deepEqual(persisted.processedMessageIds, ['msg-100']);
+    assert.equal(Array.isArray(persisted.recentHistory), true);
+    assert.equal((persisted.recentHistory as unknown[]).length, 2);
+  }
+
+  // 4. Duplicate messageId -> 200 duplicate:true, no AI call
+  {
+    let aiCalled = false;
+    const handler = createWhatsAppIncomingHandler({
+      isDbConnected: () => true,
+      getWebhookSecret: () => secret,
+      findConversation: async () => ({
+        chatId: '923001234567@c.us',
+        processedMessageIds: ['msg-100'],
+      }),
+      generateReply: async () => {
+        aiCalled = true;
+        throw new Error('Should not be called on duplicate');
+      },
+    });
+    const ctx = createMockWebhookReqRes({
+      body: baseBody,
+      headers: { 'x-whatsapp-secret': secret },
+    });
+    await handler(ctx.req as unknown as Request, ctx.res);
+    assert.equal(ctx.getStatus(), 200);
+    assert.equal(ctx.getBody().duplicate, true);
+    assert.equal(ctx.getBody().shouldReply, false);
+    assert.equal(aiCalled, false);
+  }
+
+  // 5. Handoff pause ignores regular text, then resumes AI on "RESUME AI"
+  {
+    let aiCalled = false;
+    let savedHandoff: boolean | undefined;
+    const pausedHandler = createWhatsAppIncomingHandler({
+      isDbConnected: () => true,
+      getWebhookSecret: () => secret,
+      findConversation: async () => ({
+        chatId: '923001234567@c.us',
+        handoffActive: true,
+        processedMessageIds: [],
+      }),
+      findUserByPhone: async () => null,
+      saveConversation: async (_chatId, fields) => {
+        savedHandoff = fields.handoffActive as boolean | undefined;
+      },
+      generateReply: async () => {
+        aiCalled = true;
+        throw new Error('Should stay paused');
+      },
+    });
+    const pausedCtx = createMockWebhookReqRes({
+      body: { chatId: '923001234567@c.us', text: 'Are you there?', messageId: 'msg-101' },
+      headers: { 'x-whatsapp-secret': secret },
+    });
+    await pausedHandler(pausedCtx.req as unknown as Request, pausedCtx.res);
+    assert.equal(pausedCtx.getStatus(), 200);
+    assert.equal(pausedCtx.getBody().handoffPaused, true);
+    assert.equal(pausedCtx.getBody().shouldReply, false);
+    assert.equal(aiCalled, false);
+
+    const resumeCtx = createMockWebhookReqRes({
+      body: { chatId: '923001234567@c.us', text: 'RESUME AI', messageId: 'msg-102' },
+      headers: { 'x-whatsapp-secret': secret },
+    });
+    await pausedHandler(resumeCtx.req as unknown as Request, resumeCtx.res);
+    assert.equal(resumeCtx.getStatus(), 200);
+    assert.equal(resumeCtx.getBody().shouldReply, true);
+    assert.equal(resumeCtx.getBody().intent, 'ai_resumed');
+    assert.equal(savedHandoff, false);
+  }
+
+  // 6. Upstream Gemini error (504) propagates status with shouldReply:false and does not persist error turn
+  {
+    let saveCalled = false;
+    const handler = createWhatsAppIncomingHandler({
+      isDbConnected: () => true,
+      getWebhookSecret: () => secret,
+      findConversation: async () => null,
+      findUserByPhone: async () => null,
+      saveConversation: async () => {
+        saveCalled = true;
+      },
+      generateReply: async () => ({
+        reply: 'unused',
+        intent: 'ai_error_handoff',
+        confidence: 0,
+        needsHumanHandoff: true,
+        handoffReason: 'Gemini timed out',
+        aiSource: 'handoff',
+        aiError: 'AI request timed out.',
+        aiErrorStatus: 504,
+        retryable: true,
+      }),
+    });
+    const ctx = createMockWebhookReqRes({
+      body: baseBody,
+      headers: { 'x-whatsapp-secret': secret },
+    });
+    await handler(ctx.req as unknown as Request, ctx.res);
+    assert.equal(ctx.getStatus(), 504);
+    assert.equal(ctx.getBody().success, false);
+    assert.equal(ctx.getBody().shouldReply, false);
+    assert.equal(saveCalled, false);
   }
 });
 
