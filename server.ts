@@ -22,6 +22,7 @@ import {
 } from './backend/routes/communityAnalyticsAiRoutes';
 import { errorHandler, notFoundHandler } from './backend/middleware/errorMiddleware';
 import chatwootRoutes from './backend/routes/chatwootRoutes';
+import whatsappRoutes from './backend/routes/whatsappRoutes';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -182,6 +183,7 @@ async function startServer(): Promise<void> {
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/ai', aiRouter);
   app.use('/api/chatwoot', chatwootRoutes);
+  app.use('/api/whatsapp', whatsappRoutes);
 
   app.use('/api/*', notFoundHandler);
 
